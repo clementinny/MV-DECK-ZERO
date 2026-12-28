@@ -6,8 +6,9 @@
 | --- | --- |
 | `viewer.js` | The source |
 | `app.js` | The same with [three.js](https://threejs.org) in one file, so that the page needs nothing from elsewhere |
-| `model.bin` | 349 bodies of the design model, packed: a list as JSON, then positions in 0.01 mm and triangles, all compressed with gzip |
+| `model.bin` | 351 bodies of the design model, packed: a list as JSON, then positions in 0.01 mm and triangles, all compressed with gzip |
 | `*.webp` | Screens of the desktop application with simulated data |
+| `../film.mp4`, `../turn.webp` | The film and the animation of the README, made from this page and from recordings of the running application on simulated data |
 
 To build `app.js` after a change, in a folder with both packages installed (`npm install three esbuild`):
 

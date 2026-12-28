@@ -2,7 +2,7 @@
 
 [<img src="docs/cover.jpg" width="100%" alt="MV-DECK ZERO, a handheld Linux lab for connected devices: a dark handheld with a 7 inch screen, joystick, dial, antennas and coloured lights. Render of the design model.">](https://clementinny.github.io/MV-DECK-ZERO/)
 
-[**Turn it around in 3D**](https://clementinny.github.io/MV-DECK-ZERO/)　·　[**Applications**](desktop/)　·　[**Boards**](docs/hardware/README.md)　·　[**Firmware**](docs/firmware.md)　·　[**Get in touch**](https://github.com/clementinny/MV-DECK-ZERO/issues/new?template=contact.yml)
+[**Turn it around in 3D**](https://clementinny.github.io/MV-DECK-ZERO/)　·　[**Watch it, 33 s**](https://clementinny.github.io/MV-DECK-ZERO/film.mp4)　·　[**Applications**](desktop/)　·　[**Boards**](docs/hardware/README.md)　·　[**Firmware**](docs/firmware.md)　·　[**Get in touch**](https://github.com/clementinny/MV-DECK-ZERO/issues/new?template=contact.yml)
 
 </div>
 
@@ -39,6 +39,8 @@ Every application runs today against a simulated deck that speaks the same proto
 
 ## The hardware
 
+[![The deck turning and being taken apart. Animation of the design model.](docs/turn.webp)](https://clementinny.github.io/MV-DECK-ZERO/)
+
 [![The case from behind and with its front removed. Render of the design model.](docs/case.jpg)](https://clementinny.github.io/MV-DECK-ZERO/)
 
 <div align="center"><a href="https://clementinny.github.io/MV-DECK-ZERO/"><b>Open the model: turn it, look inside, take it apart</b></a></div>
@@ -51,6 +53,8 @@ Every application runs today against a simulated deck that speaks the same proto
 | **MVZ-PWR** | Two-cell battery with USB-C charging from up to 15 V, battery meter, power latch, 5 V and 3.3 V rails |
 | **MVZ-PSU** | 1 to 12 V at up to 1 A from a buck-boost converter, with an independent circuit that cuts the output off |
 | **MVZ-DMM** | Multimeter behind a galvanic barrier: voltage, current, resistance, diodes, capacitance |
+
+The boards in the model come from the KiCad files, with every tall part and room for each plug. A program checks them against the sockets in the walls: it found ten collisions, and that the main board could not have been put in. Both were solved before anything was printed.
 
 The KiCad files are not in this repository. [Ask me about them](https://github.com/clementinny/MV-DECK-ZERO/issues/new?template=contact.yml).
 

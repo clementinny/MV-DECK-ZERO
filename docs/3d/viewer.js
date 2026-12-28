@@ -143,7 +143,7 @@ async function load() {
     const middle = g.boundingBox.getCenter(new THREE.Vector3());
     // Lettering goes with the part it sits on.
     if (p.m) middle.y = p.m;
-    p.far = p.l === 1 ? -150 - (18 - middle.y) * 4 : p.l === 3 ? 140 + (middle.y - 70) * 3 : p.l === 2 ? (middle.y - 46) * 2.4 - 20 : 0;
+    p.far = p.l === 1 ? -150 - (18 - middle.y) * 4 : p.l === 3 ? 140 + (middle.y - 70) * 3 : p.l === 2 ? (middle.y - 72) * 1.7 - 12 : 0;
     parts.push(mesh);
     deck.add(mesh);
   }
