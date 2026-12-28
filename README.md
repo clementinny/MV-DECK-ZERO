@@ -1,78 +1,108 @@
 <div align="center">
 
-<img src="docs/cover.png" width="100%" alt="MV-DECK ZERO. A handheld lab for connected devices. Concept render with a touchscreen, navigation pad, joystick and tuning dial.">
+[<img src="docs/cover.jpg" width="100%" alt="MV-DECK ZERO, a handheld Linux lab for connected devices: a dark handheld with a 7 inch screen, joystick, dial, antennas and coloured lights. Render of the design model.">](https://clementinny.github.io/MV-DECK-ZERO/)
 
-[**See a fault**](#four-missing-messages)　 · 　[**Open the desktop app**](desktop/)　 · 　[**Run the Rust demo**](rust/)　 · 　[**Explore the hardware**](docs/design.md)　 · 　[**View the design checks**](https://github.com/clementinny/MV-DECK/actions/workflows/design.yml)
+[**Turn it around in 3D**](https://clementinny.github.io/MV-DECK-ZERO/)　·　[**Applications**](desktop/)　·　[**Boards**](docs/hardware/README.md)　·　[**Firmware**](docs/firmware.md)　·　[**Checks**](https://github.com/clementinny/MV-DECK-ZERO/actions/workflows/design.yml)
 
 </div>
 
-## What happened just before the sensor went quiet?
+# A lab for connected devices that fits in two hands
 
-A wireless sensor misses four updates, then starts working again. By the time you open a laptop, the fault is gone.
+A wireless sensor misses four updates, then works again. By the time a laptop is open, the fault is gone.
 
-I'm building **MV-DECK ZERO** to capture those few seconds in the field. The idea is to hold one device, turn a dial to rewind, and see what happened to power, radio activity and device messages at the same moment.
+**MV-DECK ZERO** is a handheld that is meant to be there when it happens. It puts a power monitor, a multimeter, a programmable supply, a signal generator, a radio receiver and the bus analysers on one screen and on **one time axis**, so that a dip in the supply and the packet that got lost can be seen side by side.
 
-**Available today** · A desktop replay app, offline Rust tools, a reproducible demo and two KiCad signal diagrams.<br>
-**In development** · The handheld, live capture from real hardware and the on-device build of the interface.
+I am designing all of it: the electronics, the firmware of three microcontrollers, the Linux software and the case.
 
-## Four missing messages
+| | |
+| --- | --- |
+| **Software** | about 89,000 lines of Rust with its tests, 34 applications in one interface, in English and Romanian |
+| **Firmware** | ESP32, RP2040 and ESP32-S3, in Rust without an operating system, over a binary protocol of my own |
+| **Hardware** | 4 four-layer boards in KiCad with 485 footprints, and a fifth one, optional, for RF |
+| **Quality** | more than 700 automated tests; every change is built for Linux on x86-64 and ARM64, for Windows and for all three microcontrollers |
+| **Stage** | design complete and in review. **No board has been made yet**, so nothing here is a measured result |
 
-Orange marks the moments a receiver expected an update and got nothing. The green line comes from an independent voltage monitor. In this **simulated example**, the supply starts falling 100 ms before the first missed message.
+## One screen for the whole bench
 
-[![Rust replay showing voltage falling to 2.810 V and four missed reports between 1.4 and 1.7 seconds](rust/replay.svg)](rust/)
+![Nine of the 34 applications: launcher, spectrum, DC supply, radio, timeline, RF bench, multimeter, GPS and lights. All data simulated.](docs/apps.jpg)
 
-**What would I check next?** Repeat the test with a stable supply and the same radio setup. The timing makes power a good lead. A controlled repeat can tell us whether the dropouts follow the voltage dip.
+Every application runs today against a simulated deck that speaks the same protocol as the firmware. What is simulated says so on the screen.
 
-The graphic above is the actual output of the [Rust program](rust/replay.rs). With Rust installed, run this from a clone in a POSIX shell and open `report.svg` in a browser.
+| Field | What the applications do |
+| --- | --- |
+| **Power** | Supply monitor, programmable DC supply, I–V curves of parts, battery and charging |
+| **Measuring** | Isolated multimeter with calibration history, thermometer, distance, motion, climate |
+| **Signals** | Waveform generator, RF generator from 35 MHz to 4.4 GHz, component tester, spectrum and waterfall over RTL-SDR, FM radio |
+| **Links** | LoRa, sub-GHz and 2.4 GHz packets, CAN, RS485, RS232, serial terminal with NMEA and Modbus, Wi-Fi and Bluetooth, NFC and 125 kHz tags, infrared remotes, GPS |
+| **Evidence** | One timeline for all of it, automatic saving of the seconds around a fault, replay, comparison, repair jobs with notes, CSV export |
 
-```sh
-cd rust
-cargo run --quiet --locked --offline > report.svg
+## The hardware
+
+[![The case from behind and with its front removed. Render of the design model.](docs/case.jpg)](https://clementinny.github.io/MV-DECK-ZERO/)
+
+<div align="center"><a href="https://clementinny.github.io/MV-DECK-ZERO/"><b>Open the model: turn it, look inside, take it apart</b></a> · <a href="hardware/mechanics/mv-deck-zero.stl">or see its outside here on GitHub</a></div>
+
+![Renders of the four boards: MVZ-MAIN, MVZ-PWR, MVZ-PSU and MVZ-DMM](docs/boards.jpg)
+
+| Board | What it does |
+| --- | --- |
+| [**MVZ-MAIN**](docs/hardware/p04.md) | ESP32 and RP2040, eight-way I²C multiplexer, CAN, RS485 and RS232 with protection, switched supplies for every group of modules |
+| [**MVZ-PWR**](docs/hardware/pwr.md) | Two-cell battery with USB-C charging from up to 15 V, battery meter, power latch, 5 V and 3.3 V rails |
+| [**MVZ-PSU**](docs/hardware/psu.md) | 1 to 12 V at up to 1 A from a buck-boost converter, with an independent circuit that cuts the output off |
+| [**MVZ-DMM**](docs/hardware/dmm.md) | Multimeter behind a galvanic barrier: voltage, current, resistance, diodes, capacitance |
+
+```mermaid
+flowchart LR
+  subgraph Linux["NanoPi R76S · Linux"]
+    app["Desktop application<br/>34 views, egui"] --- lib["Library<br/>decoding, logs, replay, analysis"]
+  end
+  lib <-->|"framed binary protocol, UART"| esp["ESP32<br/>sensors, radios, supply, meter"]
+  lib <-->|"USB: keys, mouse, audio, 5 serial ports"| rp["RP2040<br/>panel, lights, sound, infrared"]
+  lib <-->|USB| sdr["RTL-SDR"]
+  lib <-->|"USB video"| cam["ESP32-S3<br/>camera"]
+  esp --- psu["DC supply"] & dmm["Isolated multimeter"] & rf["LoRa · CC1101 · nRF24 · RF generator"] & sens["Sensors · NFC · CAN · clock"]
 ```
 
-[Sample data](rust/demo.csv) · [Use your own capture](rust/#replay-a-capture) · [How the graph is drawn](rust/plot.rs)
+## Engineering that I would like you to look at
 
-The same capture opens in the [desktop app](desktop/), sized for the handheld's 1024 × 600 screen. You can scrub to any report, step between misses and compare the window with the whole file.
+- **Outputs that fail safe.** Voltage and radio outputs need two deliberate presses, go off when the link is silent for a second, and are locked in the default firmware. The DC supply has a second meter and a cut-off that does not depend on the program. [Rules](docs/protocol.md) · [Drivers and their tests](firmware/drivers/)
+- **One protocol, one implementation.** The ESP32, the RP2040 and Linux link the same `no_std` crate, so both ends of the wire cannot disagree. It frames with COBS, checks with CRC, counts losses and survives restarts. [Specification](docs/protocol.md) · [Code](protocol/)
+- **Firmware updates that can go back.** A new program has to prove itself or the old one returns. CI plays this through in an emulator, with a damaged file as well. [How](docs/firmware.md#two-places-for-the-program)
+- **A million rows in constant memory.** The replay tool peaks at 1,192 KiB for 1,000,000 rows and at 1,184 KiB for 1,000. [Reproduce it](rust/#memory-experiment)
+- **Hardware checked by programs.** Part values, power budget, cable lists, shopping list and the room in the case are computed and compared in CI. The case check refuses a part that has no place. [Tools](tools/) · [Problems found so far](docs/hardware/problems.md)
+- **Honest data.** A missing sample is never drawn as zero, simulated values are always marked, and every correction keeps the raw value. [What is proven and what is not](docs/software-status.md)
 
-## What I want to carry into the field
+## Try it
 
-| Field question | Planned workflow |
-| --- | --- |
-| **Did the sensor transmit?** | Turn the tuning dial to inspect activity on the sensor's radio channel. Compare that activity with received messages. |
-| **Why did the controller restart?** | Line up supply readings with the controller's serial log. Rewind to the last message before reboot. |
-| **Where does the link get weak?** | Pair GPS positions with signal readings while walking a route. Repeat the walk after changing the antenna. |
-| **Did the repair help?** | Save before-and-after traces with the same settings. Compare missed updates and power draw on site. |
+The application needs no hardware. With [Rust](https://rustup.rs) installed:
 
-## Keeping a long recording small in memory
+```sh
+git clone https://github.com/clementinny/MV-DECK-ZERO
+cd MV-DECK-ZERO/desktop
+cargo run --release --locked -- --simulate
+```
 
-The first Rust tool reads one row at a time and keeps the latest **256 samples**. Older entries roll out of the window. The original log stays on disk for later review.
+On Linux install the [packages listed here](desktop/#run-it) first. Press **H** for the keys, and the **i** at the top for what every control does.
 
-| Input size | Median peak memory | Samples shown |
-| ---: | ---: | ---: |
-| 1,000 rows | 1,184 KiB | 256 |
-| 1,000,000 rows | 1,192 KiB | 256 |
+The first question of the project, four missing messages and the voltage dip before them, also runs as a small [command-line tool](rust/) without any dependency:
 
-Five runs per input on x86-64 Linux. The measured ranges overlap. [Reproduce the experiment](rust/#memory-experiment) or [estimate battery life across multiple supply rails](rust/#estimate-runtime-across-supply-rails).
+![Replay of a simulated capture: the voltage falls to 2.810 V and four reports are missing between 1.4 and 1.7 seconds](rust/replay.svg)
 
-Rust is the primary language for the Linux tools. The next step is to reuse the replay code for live input and the on-device display. The current programs use the standard library, forbid unsafe code and build offline. Python checks the wiring tables. A small C++ probe is ready for the first sensor test.
+## Where it stands
 
-## Inside the handheld
+Of 106 planned features, 95 are written, 4 run on the simulator only, 2 are planned and 5 are optional. **Written does not mean measured:** the [bench checklist](docs/firmware.md#bench-checklist) has 42 checks that wait for the boards.
 
-The proposed NanoPi R76S runs Linux and drives the 7-inch touchscreen. An RP2040 reads the controls and handles serial interfaces. An ESP32 manages the sensor and radio buses.
+1. Independent review of the schematics and boards
+2. First boards, brought up [step by step](docs/hardware/bring-up.md)
+3. Bench checks, then the case around measured parts
+4. A real sensor fault, caught in the field
 
-One design decision freed **eight GPIOs**. Ten button contacts moved to a two-wire expander, leaving the rotary encoder directly connected for responsive tuning. The trade-off is that the firmware must release held keys if the expander stops responding.
+[Feature list](docs/inventory.md) · [Architecture and decisions](docs/architecture.md) · [Security](docs/security.md) · [First schematics](docs/design.md)
 
-| Design artifact | What to look for |
-| --- | --- |
-| [System schematic](docs/system.pdf) · [Panel schematic](docs/panel.pdf) | How the processors divide the work |
-| [Pin map](hardware/pinmap.csv) · [Wiring changes](hardware/harness.csv) | 51 pin assignments and 27 connector positions |
-| [Architecture and plan](docs/architecture.md) · [Feature inventory](docs/inventory.md) | What works, what is simulated, what is planned and which decisions are open |
-| [Security](docs/security.md) | What outsiders could try, what the software does about it, and what it does not |
-| [Design decisions](docs/design.md) · [Validation plan](docs/design.md#validation-plan) | I²C address conflicts, timing risks and bench tests |
-| [Enclosure render](docs/concept.png) · [Power plan](docs/power.md) | Physical controls and the measurements needed before fabrication |
+## How I work on it
 
-**Next milestone** · Capture a real sensor dropout on the bench, compare the trace with an independent measurement and repeat the memory test on the NanoPi.
+I set the goals and requirements, choose and source the parts and take the design decisions. Much of the code and the KiCad generators is written with AI coding agents (Claude Code, with Codex as reviewer), under rules that I keep strict: small pull requests, tests for everything, no invented measurements, no board ordered before an independent review. The commits show who wrote what.
 
 ---
 
-**Vasile Miron** · MV-DECK ZERO · Hardware revision P03 · Independent engineering project
+**Vasile Miron** · independent engineering project · since December 2026

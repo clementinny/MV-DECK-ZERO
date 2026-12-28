@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MV-DECK ZERO in 3D</title>
+<meta name="description" content="Turn the MV-DECK ZERO handheld lab around, look inside and take it apart.">
+<meta property="og:title" content="MV-DECK ZERO in 3D">
+<meta property="og:description" content="A handheld Linux lab: turn it around, look inside, take it apart.">
+<meta property="og:image" content="https://clementinny.github.io/MV-DECK-ZERO/cover.jpg">
+<style>
+:root { color-scheme: dark; --line: #2b3238; --text: #e4e6df; --muted: #9aa3a6; --cyan: #29d3e8; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: radial-gradient(circle at 50% 38%, #1b2329, #0a0c0e 72%); color: var(--text); font: 15px/1.45 system-ui, sans-serif; overflow: hidden; }
+header, footer { padding: 14px 20px; display: flex; gap: 10px 22px; align-items: center; flex-wrap: wrap; }
+h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+header p { margin: 0; color: var(--muted); flex: 1 1 260px; }
+a { color: var(--cyan); }
+main { position: relative; flex: 1; min-height: 0; }
+#stage, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#stage canvas:active { cursor: grabbing; }
+#name { position: absolute; left: 20px; bottom: 34px; font-size: 17px; pointer-events: none; text-shadow: 0 1px 6px #000; }
+#hint, #wait { position: absolute; left: 0; right: 0; text-align: center; color: var(--muted); pointer-events: none; }
+#hint { bottom: 10px; margin: 0; } #wait { top: 45%; }
+footer { border-top: 1px solid var(--line); background: #0d1012; }
+button { font: inherit; color: var(--text); background: #1a2024; border: 1px solid var(--line); min-height: 44px; padding: 0 16px; border-radius: 3px; cursor: pointer; }
+button:hover { border-color: var(--cyan); }
+button[aria-pressed=true] { background: var(--text); color: #0a0c0e; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+label { display: flex; align-items: center; gap: 10px; }
+input[type=range] { width: 150px; accent-color: var(--cyan); min-height: 44px; }
+footer p { margin: 0 0 0 auto; color: var(--muted); font-size: 13px; }
+.shot header, .shot footer, .shot #hint, .shot #name { display: none; }
+@media (max-width: 640px) { header, footer { padding: 10px 12px; } button { padding: 0 11px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>MV-DECK ZERO</h1>
+  <p>A handheld Linux lab for connected devices. This is the design model; the device is not built yet.</p>
+  <a href="https://github.com/clementinny/MV-DECK-ZERO">Project on GitHub</a>
+</header>
+<main>
+  <div id="stage" role="img" aria-label="Three-dimensional model of the deck"></div>
+  <p id="hint">Drag to turn, scroll or pinch to zoom, touch a part to see its name</p>
+  <p id="wait">Loading the model…</p>
+  <div id="name" aria-live="polite"></div>
+</main>
+<footer>
+  <button id="front">Front</button>
+  <button id="back">Back</button>
+  <button id="top">Top</button>
+  <button id="inside" aria-pressed="false">Look inside</button>
+  <label>Take apart <input id="apart" type="range" min="0" max="100" value="0"></label>
+  <button id="screen">Next screen</button>
+  <button id="lights">Start-up lights</button>
+  <p>Sizes are estimates until the parts are measured.</p>
+</footer>
+<script src="3d/app.js"></script>
+</body>
+</html>
