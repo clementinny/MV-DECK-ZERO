@@ -385,6 +385,10 @@ pub mod field {
         pub const BRIGHTNESS: u8 = 0x03;
         /// 1 to 10.
         pub const SPEED: u8 = 0x04;
+        /// A pattern over the effect, [`crate::lights::Cue::code`]. One that
+        /// plays once reads back as 0; one that stays reads back until 0 is
+        /// written or the host is silent for 3 s.
+        pub const CUE: u8 = 0x05;
     }
     /// Replacing the controller's program. All read only.
     pub mod update {

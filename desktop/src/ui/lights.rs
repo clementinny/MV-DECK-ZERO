@@ -1,11 +1,14 @@
 //! Lights: the strip round the deck's edge, drawn as it runs now.
 use super::widgets::{self, button, chip, eyebrow, paragraph, toggle, Tone};
+use crate::cues::{self, Event, Lasting};
 use crate::i18n::t as tr;
 use crate::lights::{Lights, Reason};
-use crate::model::{Action, LightsCommand as Cmd};
+use crate::model::{Action, LightsCommand as Cmd, TILES};
 use crate::theme::*;
 use egui::{pos2, vec2, Align2, Color32, Rect, Stroke, StrokeKind, Ui, UiBuilder};
-use mv_deck::protocol::lights::{colour, effect, milliamps, palette, Picture, Wish, SIDE, TOP};
+use mv_deck::protocol::lights::{
+    colour, effect, milliamps, palette, Cue, Picture, Wish, SIDE, TOP,
+};
 use std::time::Instant;
 
 const BRIGHTNESS: [i32; 5] = [10, 25, 40, 70, 100];
@@ -109,12 +112,91 @@ fn deck(ui: &Ui, area: Rect, picture: &Picture) {
     }
 }
 
+/// Patterns on one page of the list.
+const PAGE: usize = 21;
+/// A title, and the names and patterns under it.
+type Page = (&'static str, Vec<(&'static str, Cue)>);
+
+/// The pages of the list: first what happens and what lasts, then the
+/// applications.
+fn pages() -> Vec<Page> {
+    let events = Event::ALL.iter().map(|e| (e.name(), e.cue()));
+    let lasting = Lasting::EXAMPLES.iter().map(|l| (l.name(), l.cue()));
+    let events: Vec<_> = events.chain(lasting).collect();
+    let views: Vec<_> = TILES.iter().map(|v| (v.title(), cues::mark(*v))).collect();
+    let mut out = Vec::new();
+    for (title, all) in [
+        (tr("WHEN SOMETHING HAPPENS"), events),
+        (tr("WHEN AN APPLICATION OPENS"), views),
+    ] {
+        out.extend(all.chunks(PAGE).map(|c| (title, c.to_vec())));
+    }
+    out
+}
+
+/// The colours of a pattern, as a line at the foot of its key.
+fn line(ui: &Ui, r: Rect, c: i32) {
+    for (i, [red, green, blue]) in palette(c).into_iter().enumerate() {
+        let w = (r.width() - 24.0) / 4.0;
+        let at = pos2(r.left() + 12.0 + i as f32 * w, r.bottom() - 10.0);
+        let bar = Rect::from_min_size(at, vec2(w, 3.0));
+        ui.painter()
+            .rect_filled(bar, 0, Color32::from_rgb(red, green, blue));
+    }
+}
+
+/// The list of patterns, in place of the settings.
+fn list(ui: &mut Ui, a: Rect, page: u8, act: &mut impl FnMut(Cmd)) {
+    let all = pages();
+    let page = usize::from(page).min(all.len() - 1);
+    let (title, items) = &all[page];
+    let r = eyebrow(ui, a.min, title, MUTED);
+    widgets::announce(ui, r, "patterns-title", title);
+    let w = (a.width() - 12.0) / 3.0;
+    for (k, (name, cue)) in items.iter().enumerate() {
+        let at = pos2(
+            a.left() + (k % 3) as f32 * (w + 6.0),
+            a.top() + 20.0 + (k / 3) as f32 * (TOUCH + 4.0),
+        );
+        let r = Rect::from_min_size(at, vec2(w, TOUCH));
+        let mut u = ui.new_child(UiBuilder::new().max_rect(r));
+        let key = toggle(&mut u, &super::truncate(name, 14), false, r.size());
+        widgets::name(&key, &crate::tf!("Pattern: {}", name));
+        if key.clicked() {
+            act(Cmd::Try(cue.code()));
+        }
+        line(ui, r, cue.colour);
+    }
+    let y = a.bottom() - TOUCH;
+    let last = all.len() - 1;
+    let keys = [
+        (tr("Previous"), page.checked_sub(1)),
+        (tr("Next"), (page < last).then_some(page + 1)),
+    ];
+    for (k, (text, to)) in keys.into_iter().enumerate() {
+        let at = pos2(a.left() + k as f32 * (w + 6.0), y);
+        let r = Rect::from_min_size(at, vec2(w, TOUCH));
+        let mut u = ui.new_child(UiBuilder::new().max_rect(r));
+        if to.is_none() {
+            u.disable();
+        }
+        if button(&mut u, text, Tone::Normal, r.size()).clicked() {
+            act(Cmd::List(to.map(|p| p as u8)));
+        }
+    }
+    let r = Rect::from_min_size(pos2(a.left() + 2.0 * (w + 6.0), y), vec2(w, TOUCH));
+    let mut u = ui.new_child(UiBuilder::new().max_rect(r));
+    if button(&mut u, tr("Close the list"), Tone::Primary, r.size()).clicked() {
+        act(Cmd::List(None));
+    }
+}
+
 /// `chosen`: the settings. `there`: whether a strip's controller answers.
 pub fn show(
     ui: &mut Ui,
     area: Rect,
     l: &Lights,
-    chosen: Wish,
+    (chosen, patterns): (Wish, u8),
     there: bool,
     ms: u32,
 ) -> Vec<Action> {
@@ -143,11 +225,12 @@ pub fn show(
     let low = a.bottom() - 76.0;
     // Without a controller, what was chosen.
     let shown = if there { l.shown } else { chosen };
-    let start = l.playing(Instant::now());
+    let now = Instant::now();
+    let start = l.playing(now);
     deck(
         ui,
         Rect::from_min_max(pos2(a.left(), a.top() + 30.0), pos2(a.right(), low - 14.0)),
-        &start.unwrap_or_else(|| shown.picture(ms)),
+        &start.unwrap_or_else(|| l.drawn(shown, ms, now)),
     );
     let text = match (there, l.reason) {
         _ if start.is_some() => tr("What they do by themselves when the deck is switched on. Shown only here; the strip does not change."),
@@ -176,6 +259,10 @@ pub fn show(
     );
 
     let a = widgets::card(ui, right);
+    if let Some(page) = l.list {
+        list(ui, a, page, &mut act);
+        return out;
+    }
     let mut y = a.top();
     let grid = |k: usize, n: usize, y: f32| {
         let w = (a.width() - 6.0 * (n - 1) as f32) / n as f32;
@@ -209,14 +296,7 @@ pub fn show(
         if put(ui, r, text, chosen.colour == c) {
             act(Cmd::Colour(c));
         }
-        // Its colours, as a line under the name.
-        for (i, [red, green, blue]) in palette(c).into_iter().enumerate() {
-            let w = (r.width() - 24.0) / 4.0;
-            let at = pos2(r.left() + 12.0 + i as f32 * w, r.bottom() - 10.0);
-            let bar = Rect::from_min_size(at, vec2(w, 3.0));
-            ui.painter()
-                .rect_filled(bar, 0, Color32::from_rgb(red, green, blue));
-        }
+        line(ui, r, c);
     }
     y += 2.0 * (TOUCH + 4.0) + 8.0;
     eyebrow(ui, pos2(a.left(), y), tr("BRIGHTNESS"), MUTED);
@@ -248,5 +328,25 @@ pub fn show(
     ui.painter()
         .text(r.center(), Align2::CENTER_CENTER, &text, strong(18.0), TEXT);
     widgets::announce(ui, r, "lights-speed", &text);
+    y += TOUCH + 12.0;
+    eyebrow(ui, pos2(a.left(), y), tr("PATTERNS"), MUTED);
+    y += 18.0;
+    for (k, (mode, text)) in [
+        (cues::NEVER, tr("Never")),
+        (cues::EVENTS, tr("Events")),
+        (cues::ALL, tr("Everything")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if put(ui, grid(k, 4, y), text, patterns == mode) {
+            act(Cmd::Patterns(mode));
+        }
+    }
+    let r = grid(3, 4, y);
+    let mut u = ui.new_child(UiBuilder::new().max_rect(r));
+    if button(&mut u, tr("List"), Tone::Normal, r.size()).clicked() {
+        act(Cmd::List(Some(0)));
+    }
     out
 }

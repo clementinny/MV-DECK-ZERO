@@ -3109,14 +3109,21 @@ fn a_job_gives_its_settings_back_without_sending() {
     let s = h.state_mut();
     (s.terminal.speed, s.terminal.parity) = (0, 0);
     s.drafts = crate::ui::apps::Drafts::default();
-    let sent = s.live.devices.pending.len() + s.live.devices.results.len();
+    // The lights may answer to a message; that is no setting.
+    let requests = |s: &Shell| {
+        let d = &s.live.devices;
+        let all = d.pending.iter().map(|p| &p.what);
+        all.chain(d.results.iter().map(|r| &r.what))
+            .filter(|w| *w != mv_deck::hal::PATTERN)
+            .count()
+    };
+    let sent = requests(s);
     act(&mut h, J::UseSettings);
     let s = h.state();
     assert_eq!((slow(&s.terminal), s.terminal.parity), (19_200, 1));
     assert_eq!(s.drafts.dc_voltage, Some(3_300_000));
     assert_eq!(s.drafts.frequency, Some(123_456));
-    let now = s.live.devices.pending.len() + s.live.devices.results.len();
-    assert_eq!(now, sent, "nothing was sent");
+    assert_eq!(requests(s), sent, "nothing was sent");
     assert!(!s.terminal.running());
     h.state_mut().live.stop();
     // After a restart the job is still open; one that is gone is not.
@@ -3225,6 +3232,15 @@ fn every_control_in_every_state_has_an_explanation() {
         check(&mut h, View::Update, &[update(Uc::Stop)]);
         check(&mut h, View::Screen, &[]);
         check(&mut h, View::Lights, &[]);
+        use crate::model::LightsCommand as Gc;
+        for page in 0..4 {
+            check(
+                &mut h,
+                View::Lights,
+                &[Action::Lights(Gc::List(Some(page)))],
+            );
+        }
+        check(&mut h, View::Lights, &[Action::Lights(Gc::List(None))]);
         use crate::model::CameraCommand as Mc;
         let camera = Action::Camera;
         check(&mut h, View::Camera, &[]);
@@ -4214,6 +4230,57 @@ fn the_neon_look_changes_every_colour_and_can_be_left() {
 }
 
 #[test]
+fn the_lights_play_patterns_for_what_happens() {
+    use mv_deck::protocol::lights::Cue;
+    use mv_deck::protocol::{field::lights::CUE, subsystem::LIGHTS};
+    let mut h = home_harness();
+    h.state_mut().live.log_root = None;
+    h.state_mut().start_simulation();
+    h.state_mut().app.apply(Action::Show(View::Lights));
+    wait_for(&mut h, 3_000, |s| s.live.devices.settled());
+    let is = |s: &Shell| s.live.devices.value(LIGHTS, CUE);
+    assert_eq!(is(h.state()), Some(0));
+    let asked = |s: &Shell| {
+        let pattern = |r: &&mv_deck::hal::RequestResult| r.what == mv_deck::hal::PATTERN;
+        s.live.devices.results.iter().filter(pattern).count()
+    };
+    // Every pattern of the list can be tried, here and on the strip.
+    h.get_by_label("List").click();
+    h.run_steps(2);
+    on_screen(&h, "WHEN SOMETHING HAPPENS");
+    let before = asked(h.state());
+    h.get_by_label("Pattern: Tag read").click();
+    wait_for(&mut h, 3_000, |s| asked(s) > before);
+    h.get_by_label("Next").click();
+    h.run_steps(2);
+    h.get_by_label("Pattern: Contact").click();
+    let contact = crate::cues::Lasting::Contact.cue().code();
+    wait_for(&mut h, 3_000, |s| is(s) == Some(contact));
+    wait_for(&mut h, 6_000, |s| is(s) == Some(0));
+    h.get_by_label("Close the list").click();
+    h.run_steps(2);
+    // An application shows its mark, but only when that is wanted.
+    let dark = h.state().prefs.settings.lights.picture(0);
+    let drawn = |s: &Shell| {
+        let now = std::time::Instant::now();
+        s.lights.drawn(s.prefs.settings.lights, 0, now)
+    };
+    wait_for(&mut h, 3_000, |s| drawn(s) == dark);
+    h.get_by_label("Events").click();
+    h.run_steps(2);
+    assert_eq!(h.state().prefs.settings.light_patterns, crate::cues::EVENTS);
+    let before = asked(h.state());
+    h.state_mut().app.apply(Action::Show(View::Gps));
+    h.run_steps(5);
+    assert_eq!(asked(h.state()), before);
+    h.state_mut().prefs.settings.light_patterns = crate::cues::ALL;
+    h.state_mut().app.apply(Action::Show(View::Tags));
+    wait_for(&mut h, 3_000, |s| asked(s) > before);
+    assert_eq!(Cue::parse(contact).unwrap().code(), contact);
+    h.state_mut().live.stop();
+}
+
+#[test]
 fn the_lights_follow_the_page_and_go_dark_for_the_battery() {
     use mv_deck::protocol::lights::{colour, effect};
     use mv_deck::protocol::{field::lights as f, subsystem::LIGHTS};
@@ -4492,7 +4559,8 @@ fn what_nobody_uses_rests_and_wakes_by_itself() {
     assert!(!h.state().spectrum.resting);
     act(&mut h, Action::Power(PowerCommand::Save(true)));
     h.state_mut().saver_step(later(599));
-    assert_eq!(h.state().live.devices.pending.len(), 0);
+    let pending = &h.state().live.devices.pending;
+    assert!(pending.iter().all(|p| p.what == mv_deck::hal::PATTERN));
     h.state_mut().saver_step(later(602));
     wait_for(&mut h, 3_000, |s| get(s) == Some(mode::OFF));
     h.run_steps(2);

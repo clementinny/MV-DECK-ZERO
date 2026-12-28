@@ -109,6 +109,7 @@ pub struct Shell {
     pub screen: crate::screen::Screen,
     pub camera: crate::camera::Camera,
     pub lights: crate::lights::Lights,
+    cues: crate::cues::Cues,
     haptics: crate::haptics::Haptics,
     pub terminal: crate::terminal::TerminalState,
     pub gps: crate::gps::Gps,
@@ -196,6 +197,7 @@ impl Shell {
             screen: Default::default(),
             camera: Default::default(),
             lights: Default::default(),
+            cues: Default::default(),
             haptics: Default::default(),
             terminal: crate::terminal::TerminalState::default(),
             gps: crate::gps::Gps::default(),
@@ -958,7 +960,7 @@ impl Shell {
         }
         // The touch or key that wakes the screen does nothing else.
         let unseen = self.screen_frame(&ctx, now);
-        self.lights_frame();
+        self.lights_frame(now);
 
         let mut enter_controls = false;
         let mut actions = if unseen {
@@ -1350,7 +1352,10 @@ impl Shell {
                     ui,
                     content,
                     &self.lights,
-                    self.prefs.settings.lights,
+                    (
+                        self.prefs.settings.lights,
+                        self.prefs.settings.light_patterns,
+                    ),
                     there,
                     ms,
                 )

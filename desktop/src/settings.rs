@@ -60,6 +60,8 @@ pub struct Settings {
     pub camera_turn: u8,
     /// The running lights.
     pub lights: mv_deck::protocol::lights::Wish,
+    /// When they play patterns, see `crate::cues`.
+    pub light_patterns: u8,
     /// Equal battery packs side by side.
     pub packs: u8,
     /// Emissivity for the infrared thermometer.
@@ -96,6 +98,7 @@ impl Default for Settings {
             vibration: mv_deck::protocol::haptic::MEDIUM,
             camera_turn: 0,
             lights: Default::default(),
+            light_patterns: crate::cues::ALL,
             packs: 1,
             emissivity: mv_deck::surface::USUAL,
             job: None,
@@ -271,6 +274,12 @@ impl Settings {
                     }
                     good
                 }
+                "light_patterns" => value
+                    .parse()
+                    .ok()
+                    .filter(|v| *v <= crate::cues::ALL)
+                    .map(|v| s.light_patterns = v)
+                    .is_some(),
                 "camera_turn" => value
                     .parse()
                     .ok()
@@ -335,6 +344,7 @@ impl Settings {
         let _ = writeln!(t, "screen_off_after = {}", self.screen_off_after);
         let _ = writeln!(t, "vibration = {}", self.vibration);
         let _ = writeln!(t, "camera_turn = {}", self.camera_turn);
+        let _ = writeln!(t, "light_patterns = {}", self.light_patterns);
         let l = self.lights;
         let _ = writeln!(
             t,
@@ -447,6 +457,7 @@ mod tests {
             screen_off_after: 60,
             vibration: 0,
             camera_turn: 3,
+            light_patterns: 1,
             lights: mv_deck::protocol::lights::Wish {
                 effect: 2,
                 colour: 4,

@@ -1000,12 +1000,85 @@ impl Shell {
             }
             C::Speed(n) => w.speed = w.speed.saturating_add(n).clamp(1, 10),
             C::Start => return self.lights.play(Instant::now()),
+            C::List(page) => return self.lights.list = page,
+            C::Try(code) => {
+                if let Some(c) = mv_deck::protocol::lights::Cue::parse(code) {
+                    self.lights.try_out(c, Instant::now());
+                }
+                return;
+            }
+            C::Patterns(p) => self.prefs.settings.light_patterns = p.min(crate::cues::ALL),
         }
         self.save_settings();
     }
 
+    /// What the lights' patterns depend on.
+    fn moment(&self) -> crate::cues::Moment {
+        use field::{fm, generator, rf};
+        let real = || {
+            self.links()
+                .filter(|l| l.running() && !l.source.is_recording())
+        };
+        let on = |sub, f| real().any(|l| l.devices.value(sub, f) == Some(1));
+        let sum =
+            |count: fn(&mv_deck::hal::Devices) -> u64| real().map(|l| count(&l.devices)).sum();
+        let main = |i: Option<usize>| i.map_or(&self.live, |i| &self.extra[i]);
+        let tags = main(self.link_index(subsystem::NFC));
+        let motion = self.link_for(mv_deck::protocol::capability::MOTION);
+        let shown = self.power.shown;
+        // By its voltage alone, so only roughly: 6.0 V is empty, 8.4 V full.
+        let battery = shown.map_or(0, |b| (b.reading.uv - 6_000_000) / 24_000);
+        let sent = self.updates.sending.as_ref().map(|s| s.part());
+        let copy = self.files.job.as_ref().map(|j| j.part());
+        crate::cues::Moment {
+            view: self.app.view,
+            links: self
+                .links()
+                .filter(|l| l.state() == Some(mv_deck::link::LinkState::Live))
+                .count(),
+            charger: shown.and_then(|b| b.reading.external),
+            trouble: shown.is_some_and(|b| b.trouble() != 0),
+            full: shown.is_some_and(|b| b.charge == Some(mv_deck::protocol::power::charge::DONE)),
+            supply: on(subsystem::DC_SUPPLY, field::dc::OUTPUT),
+            signal: on(subsystem::GENERATOR, generator::OUTPUT)
+                || on(subsystem::RF_GENERATOR, rf::OUTPUT),
+            sent: sum(|d| d.radios.iter().map(|r| r.sent).sum()),
+            heard: sum(|d| d.radios.iter().map(|r| r.total).sum()),
+            frames: sum(|d| d.can.total),
+            keys: sum(|d| d.infrared.total),
+            key_sent: self.remote.sent.map(|s| s.1),
+            tag_us: if self.tags.reading() {
+                self.tags.seen(tags).iter().map(|s| s.0).max().unwrap_or(0)
+            } else {
+                0
+            },
+            position: self
+                .gps
+                .active()
+                .then(|| self.gps.state() == crate::gps::State::Known),
+            level: self.app.view == crate::model::View::Tilt
+                && self.tilt.shown(motion, &self.prefs.settings).is_level(),
+            sweeping: self.curve.running.is_some() || self.rf.running.is_some(),
+            testing: self.link_test.running,
+            networks: !self.wifi.networks().is_empty(),
+            searching: self.bluetooth.searching().is_some(),
+            caught: self.events.done.len(),
+            locked: self.lock.locked(),
+            job: self.prefs.settings.job.clone(),
+            messages: self.app.notice.as_ref().map_or(0, |n| n.serial),
+            contact: super::contact::touching(
+                main(self.link_index(subsystem::MULTIMETER)),
+                &self.meter,
+            ),
+            on_air: on(subsystem::FM_TRANSMITTER, fm::ON)
+                || real().any(|l| l.devices.armed().is_some()),
+            work: copy.or(sent).map(|p| (p * 100.0) as i32),
+            battery,
+        }
+    }
+
     /// Keep the running lights as they should be now.
-    pub(super) fn lights_frame(&mut self) {
+    pub(super) fn lights_frame(&mut self, time: f64) {
         use mv_deck::battery::State;
         use State::{Countdown, Low, Shutdown};
         let battery_low = matches!(self.power.state(), Low | Countdown { .. } | Shutdown);
@@ -1016,9 +1089,14 @@ impl Shell {
                 || self.fm.on() && self.fm.uses_receiver(),
             battery_low,
             dark: self.screen.stage == crate::screen::Stage::Off,
+            patterns: self.prefs.settings.light_patterns != crate::cues::NEVER,
         };
         (self.lights.shown, self.lights.reason) =
             crate::lights::wanted(self.prefs.settings.lights, now);
+        let moment = self.moment();
+        let mode = self.prefs.settings.light_patterns;
+        let (once, stays) = self.cues.step(moment, time, mode);
+        self.lights.patterns(once, stays, Instant::now());
         let link = match self.link_index(subsystem::LIGHTS) {
             Some(i) => &mut self.extra[i],
             None => &mut self.live,

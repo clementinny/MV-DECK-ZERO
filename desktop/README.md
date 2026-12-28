@@ -231,11 +231,13 @@ All of this is in `job.txt`, plain text that can be edited by hand. It is read a
 
 ![Screen: brightness at 75 %, and when it gets darker and goes off](screenshots/screen-1024x600.png)
 
-**Lights** chooses what the strip round the deck's edge does. The picture runs with the same formulas as the strip. **Show the start** plays what they do by themselves when the deck is switched on. The lights go dark by themselves when the battery is low, while the SDR receiver runs, with a dark screen and when the program ends. If a protection of the DC supply trips they blink red.
+**Lights** chooses what the strip round the deck's edge does. The picture runs with the same formulas as the strip. **Show the start** plays what they do by themselves when the deck is switched on. Under **Patterns** they answer to what happens: a packet, a tag, a found position, an output that is switched on. Something that lasts keeps them lit, such as touching probes in green or a transmitter in red. With **Everything** each application also shows its own pattern as it opens. **List** plays each one. The lights go dark by themselves when the battery is low, while the SDR receiver runs, with a dark screen and when the program ends. If a protection of the DC supply trips they blink red.
 
 ![Lights: comets running round a drawing of the deck, with the simulated controller](screenshots/lights-1024x600.png)
 
 ![Lights: two lights on their way down while the deck starts, played on the screen](screenshots/lights-start-1024x600.png)
+
+![Lights: the list of patterns, with the one for a tag that was read](screenshots/lights-patterns-1024x600.png)
 
 **Camera** shows any USB camera that Linux knows, for a close look at a solder joint. `ffmpeg` reads it, so nothing else has to be installed. It is on only while the page is open: leaving the page, the lock and a dark screen switch it off, and nothing is kept unless you take a photo. **Detail** asks for 1600 × 1200 instead of 640 × 480: fewer pictures a second, but an enlarged joint stays sharp. The deck's own module, an ESP32-S3-CAM, is such a camera once it has [its program](../docs/firmware.md#camera-esp32-s3-cam). Under Windows only the example works.
 

@@ -1,6 +1,6 @@
 # MV-DECK ZERO · Controller link protocol
 
-**Status: draft 0.28, wire version 1. Not frozen.** Firmware and Linux must speak the same wire version. Any incompatible change increments the version byte and is recorded in the change log at the end. Pin, baud and transport choices are proposed under *Transport decisions*. The reviewed hardware notes stay authoritative.
+**Status: draft 0.29, wire version 1. Not frozen.** Firmware and Linux must speak the same wire version. Any incompatible change increments the version byte and is recorded in the change log at the end. Pin, baud and transport choices are proposed under *Transport decisions*. The reviewed hardware notes stay authoritative.
 
 The only implementation of the format is the `no_std` crate [`protocol/`](../protocol/src/lib.rs), linked by both firmware images and by the Linux tools through [`rust/protocol.rs`](../rust/protocol.rs). The session rules are in [`rust/link.rs`](../rust/link.rs). A synthetic controller that speaks this protocol is [`rust/sim.rs`](../rust/sim.rs). The golden vectors below are checked by `cargo test` in `rust/`.
 
@@ -224,9 +224,11 @@ Read only: PRESENT (0x01, 1 while the DRV2605L answers). The host sends VIBRATE 
 
 ### Running lights, subsystem 18
 
-Four writable fields: EFFECT (0x01: 0 dark, 1 steady, 2 running, 3 breathing, 4 sweep, 5 blinking), COLOUR (0x02: 0 neon, 1 cyan, 2 magenta, 3 yellow, 4 green, 5 red, 6 white), BRIGHTNESS (0x03, 1 to 100 %) and SPEED (0x04, 1 to 10). What each one looks like is in [`lights.rs`](../protocol/src/lights.rs), the same for the strip and for the application's picture.
+Five writable fields: EFFECT (0x01: 0 dark, 1 steady, 2 running, 3 breathing, 4 sweep, 5 blinking), COLOUR (0x02: 0 neon, 1 cyan, 2 magenta, 3 yellow, 4 green, 5 red, 6 white), BRIGHTNESS (0x03, 1 to 100 %), SPEED (0x04, 1 to 10) and CUE (0x05). What each one looks like is in [`lights.rs`](../protocol/src/lights.rs), the same for the strip and for the application's picture.
 
 The panel keeps the strip below 400 mA by darkening the whole picture. Dark also takes away its 5 V. It is dark 3 s after the last frame from the host, going out one light after another. When the deck is switched on, the panel plays a show of its own (`opening` in the same file) while EFFECT reads 0. It ends with the first SET of EFFECT, 2 s after the first frame from the host, or after 60 s. After any other start of the panel's program the strip stays dark. It never blinks more than 2.5 times a second.
+
+CUE plays a pattern over the effect. Its value holds one byte each for shape, colour and amount in %, the lowest first. Shapes 1 to 6 (rise, fall, round, glow, sweep, two glows) play once in 0.9 s and read back as 0. Shapes 16 (a bar, filled as far as the amount says) and 17 (a slow pulse) stay until CUE is set to 0 or the host is silent for 3 s. A pattern that plays once runs over one that stays. Patterns show on dark lights too. Which one the application plays when is in [`cues.rs`](../desktop/src/cues.rs). A host sends CUE only to a panel that reports the field.
 
 ### New programs, subsystem 16
 
@@ -354,3 +356,4 @@ These were reviewed in the software session from the P03 pin map, the design not
 | draft 0.26, wire 1 | 24 Dec 2026 | SCREEN (0x06) of the power subsystem and P-10. Additive. |
 | draft 0.27, wire 1 | 24 Dec 2026 | VIBRATE (0x19), subsystem 17 and capability bit 20 for the vibration motor. Additive. |
 | draft 0.28, wire 1 | 24 Dec 2026 | Running lights: subsystem 18 and capability bit 21. Additive. |
+| draft 0.29, wire 1 | 28 Dec 2026 | Running lights: CUE, patterns over the effect, and the panel's own show when the deck is switched on. Additive. |

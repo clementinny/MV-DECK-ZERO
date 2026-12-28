@@ -553,6 +553,8 @@ fn noted_at_once(sub: u8, f: u8) -> bool {
 
 /// What a click's request is called.
 const VIBRATION: &str = "vibration";
+/// A pattern on the lights. Nobody waits for it either.
+pub const PATTERN: &str = "light pattern";
 
 /// What the host knows about the connected controller.
 #[derive(Clone, Debug, Default)]
@@ -649,7 +651,8 @@ impl Devices {
 
     /// Somebody waits for an answer. Nobody does after a click.
     pub fn awaited(&self) -> bool {
-        self.pending.iter().any(|p| p.what != VIBRATION)
+        let idle = [VIBRATION, PATTERN];
+        self.pending.iter().any(|p| !idle.contains(&&*p.what))
     }
 
     /// Take the bytes the transport should send.
@@ -945,8 +948,10 @@ impl Devices {
     /// switched off.
     pub fn keeps_alive(&self) -> bool {
         let dark = self.value(subsystem::POWER, field::power::SCREEN) == Some(0);
-        let lights = self.value(subsystem::LIGHTS, field::lights::EFFECT);
-        self.something_on() || !self.passive && (dark || lights.unwrap_or(0) != 0)
+        let lights = [field::lights::EFFECT, field::lights::CUE]
+            .iter()
+            .any(|x| self.value(subsystem::LIGHTS, *x).unwrap_or(0) != 0);
+        self.something_on() || !self.passive && (dark || lights)
     }
 
     /// True while a DC or RF output, a transmitter, the NFC reader or the

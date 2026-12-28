@@ -13,6 +13,7 @@ mod calbook;
 mod camera;
 mod clock;
 mod cpu;
+mod cues;
 mod curve;
 mod events;
 mod files;

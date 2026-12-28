@@ -252,6 +252,8 @@ pub struct SimDevice {
     /// What the motor would have done last, newest first: effect, strength.
     pub shaken: Vec<(u8, u8)>,
     lights: crate::protocol::lights::Wish,
+    /// The pattern that stays on the lights.
+    light_cue: i32,
     /// The deck's screen has power. Nothing real is switched.
     screen: bool,
 }
@@ -473,6 +475,7 @@ impl SimDevice {
             restart: false,
             shaken: Vec::new(),
             lights: Default::default(),
+            light_cue: 0,
             screen: true,
         };
         d.boot_id = d.random() as u32;
@@ -719,9 +722,11 @@ impl SimDevice {
             subsystem::HAPTIC => vec![(field::haptic::PRESENT, 1, false)],
             subsystem::LIGHTS => {
                 use field::lights as f;
-                [f::EFFECT, f::COLOUR, f::BRIGHTNESS, f::SPEED]
+                let mut all: Vec<_> = [f::EFFECT, f::COLOUR, f::BRIGHTNESS, f::SPEED]
                     .map(|x| (x, self.lights.get(x).unwrap_or(0), true))
-                    .into()
+                    .into();
+                all.push((f::CUE, self.light_cue, true));
+                all
             }
             subsystem::NFC => vec![
                 (field::nfc::PRESENT, 1, false),
@@ -1040,6 +1045,14 @@ impl SimDevice {
                 }
                 _ => return status::INVALID,
             },
+            (subsystem::LIGHTS, field::lights::CUE) => {
+                match crate::protocol::lights::Cue::parse(v) {
+                    // One that plays once leaves the other alone.
+                    Some(c) if c.stays() || v == 0 => self.light_cue = v,
+                    Some(_) => {}
+                    None => return status::INVALID,
+                }
+            }
             (subsystem::LIGHTS, x) if self.lights.get(x).is_some() => {
                 if !self.lights.set(x, v) {
                     return status::INVALID;

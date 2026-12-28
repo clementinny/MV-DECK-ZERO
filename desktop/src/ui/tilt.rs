@@ -41,6 +41,13 @@ pub struct Shown {
     pub color: Color32,
 }
 
+impl Shown {
+    /// It lies still and level.
+    pub fn is_level(&self) -> bool {
+        self.color == MINT
+    }
+}
+
 impl TiltState {
     fn level(&self, link: &Live, set: &Settings) -> Level {
         if link.source.is_hardware() {

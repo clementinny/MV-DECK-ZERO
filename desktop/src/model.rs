@@ -307,9 +307,10 @@ impl fmt::Display for LoadError {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     /// The launcher.
+    #[default]
     Home,
     Dashboard,
     Replay,
@@ -734,6 +735,12 @@ pub enum LightsCommand {
     Speed(i32),
     /// Play the show of the start on the screen.
     Start,
+    /// When patterns play: `crate::cues::NEVER`, `EVENTS` or `ALL`.
+    Patterns(u8),
+    /// Open this page of the list of patterns, or close it.
+    List(Option<u8>),
+    /// Play a pattern, `Cue::code`.
+    Try(i32),
 }
 
 /// Requests from the camera's page.

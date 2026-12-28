@@ -82,6 +82,142 @@ pub const fn palette(c: i32) -> [Rgb; 4] {
     }
 }
 
+pub mod shape {
+    pub const NONE: i32 = 0;
+    /// From the middle of the bottom up both sides: something arrives, or
+    /// goes on.
+    pub const RISE: i32 = 1;
+    /// From the middle of the top down both sides: something leaves, or goes
+    /// off.
+    pub const FALL: i32 = 2;
+    /// One comet, once round.
+    pub const ROUND: i32 = 3;
+    /// All light up once and fade.
+    pub const GLOW: i32 = 4;
+    /// From left to right.
+    pub const SWEEP: i32 = 5;
+    /// Two glows: look here.
+    pub const TWICE: i32 = 6;
+    pub const LAST_ONCE: i32 = TWICE;
+    /// Filled from the bottom as far as the amount says. Stays.
+    pub const BAR: i32 = 16;
+    /// All of them, slowly weaker and stronger. Stays.
+    pub const HOLD: i32 = 17;
+}
+
+/// A pattern that plays once takes this long.
+pub const CUE_MS: u32 = 900;
+
+/// A pattern for something that happens, drawn over the effect.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cue {
+    pub shape: i32,
+    pub colour: i32,
+    /// 0 to 100 %, for [`shape::BAR`].
+    pub amount: i32,
+}
+
+impl Cue {
+    pub const NONE: Self = Self::new(shape::NONE, 0);
+
+    pub const fn new(shape: i32, colour: i32) -> Self {
+        Self {
+            shape,
+            colour,
+            amount: 0,
+        }
+    }
+
+    pub const fn bar(colour: i32, amount: i32) -> Self {
+        Self {
+            shape: shape::BAR,
+            colour,
+            amount,
+        }
+    }
+
+    /// Shape, colour and amount in one number, a byte each.
+    pub const fn code(self) -> i32 {
+        self.shape | self.colour << 8 | self.amount << 16
+    }
+
+    pub fn parse(code: i32) -> Option<Self> {
+        let [shape, colour, amount, rest] = code.to_le_bytes().map(i32::from);
+        let known =
+            (0..=shape::LAST_ONCE).contains(&shape) || matches!(shape, shape::BAR | shape::HOLD);
+        (known && colour <= colour::LAST && amount <= 100 && rest == 0).then_some(Self {
+            shape,
+            colour,
+            amount,
+        })
+    }
+
+    pub const fn stays(self) -> bool {
+        matches!(self.shape, shape::BAR | shape::HOLD)
+    }
+
+    /// `base` with this pattern over it, `ms` after it began. `None` when it
+    /// is over.
+    pub fn over(self, base: &Picture, ms: u32, brightness: i32) -> Option<Picture> {
+        const HALF: u32 = COUNT as u32 / 2 * 256;
+        if self.shape == shape::NONE || !self.stays() && ms >= CUE_MS {
+            return None;
+        }
+        let colours = palette(self.colour);
+        // How far a front is that runs `way` long and then leaves with its
+        // tail.
+        let front = |way: u32, tail: u32| ms.min(CUE_MS) * (way + tail * 256) / CUE_MS;
+        // Bright at the front, then darker over the tail.
+        let tail = |behind: Option<u32>, long: u32| {
+            behind.map_or(0, |b| 255u32.saturating_sub(b * 255 / (long * 256)))
+        };
+        let glow = |ms: u32, whole: u32| {
+            let up = whole / 6;
+            if ms < up {
+                ms * 255 / up
+            } else {
+                255 - (ms - up) * 255 / (whole - up)
+            }
+        };
+        let mut out = *base;
+        for (k, light) in out.iter_mut().enumerate() {
+            let down = from_top(k) * 256;
+            let level = match self.shape {
+                shape::RISE => tail(front(HALF, 8).checked_sub(HALF - down), 8),
+                shape::FALL => tail(front(HALF, 8).checked_sub(down), 8),
+                shape::ROUND => {
+                    let ring = COUNT as u32 * 256;
+                    let way = (k + COUNT - TOP / 2) as u32 % COUNT as u32 * 256;
+                    tail(front(ring, 10).checked_sub(way), 10)
+                }
+                shape::SWEEP => {
+                    let way = (TOP as u32 - 1) * 256;
+                    tail(front(way, 5).checked_sub(column(k) as u32), 5)
+                }
+                shape::GLOW => glow(ms, CUE_MS),
+                shape::TWICE => glow(ms % (CUE_MS / 2), CUE_MS / 2),
+                shape::BAR => {
+                    let full = self.amount.clamp(0, 100) as u32 * (HALF + 256) / 100;
+                    full.saturating_sub(HALF - down).min(256) * 255 / 256
+                }
+                // Full at once, for the contact of a probe is short.
+                _ => 255 - triangle(ms / 6, 200) * 140 / 200,
+            };
+            let own = shade(
+                colours[k % 4],
+                level * level / 255,
+                brightness.clamp(1, 100) as u32,
+            );
+            // What is below stays visible, but weaker.
+            for (o, v) in light.iter_mut().zip(own) {
+                *o = (*o / 4).max(v);
+            }
+        }
+        limit(&mut out);
+        Some(out)
+    }
+}
+
 /// What the lights are asked to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wish {
@@ -111,6 +247,7 @@ pub fn valid(field: u8, value: i32) -> bool {
         f::COLOUR => (0..=colour::LAST).contains(&value),
         f::BRIGHTNESS => (1..=100).contains(&value),
         f::SPEED => (1..=10).contains(&value),
+        f::CUE => Cue::parse(value).is_some(),
         _ => false,
     }
 }
@@ -128,7 +265,7 @@ impl Wish {
 
     /// False when the value is refused; then nothing changes.
     pub fn set(&mut self, field: u8, value: i32) -> bool {
-        if !valid(field, value) {
+        if field == f::CUE || !valid(field, value) {
             return false;
         }
         match field {
@@ -409,6 +546,106 @@ mod tests {
         assert!((0..20_000)
             .step_by(25)
             .all(|ms| milliamps(&opening(ms)) < 300));
+    }
+
+    const DARK: Picture = [[0; 3]; COUNT];
+    const SHAPES: [i32; 8] = [
+        shape::RISE,
+        shape::FALL,
+        shape::ROUND,
+        shape::GLOW,
+        shape::SWEEP,
+        shape::TWICE,
+        shape::BAR,
+        shape::HOLD,
+    ];
+
+    #[test]
+    fn a_pattern_is_one_number() {
+        for s in SHAPES {
+            for c in 0..=colour::LAST {
+                let cue = Cue {
+                    shape: s,
+                    colour: c,
+                    amount: 77,
+                };
+                assert_eq!(Cue::parse(cue.code()), Some(cue));
+                assert!(valid(f::CUE, cue.code()));
+            }
+        }
+        assert_eq!(Cue::parse(0), Some(Cue::NONE));
+        for bad in [7, 15, 18, 7 << 8 | 1, 101 << 16 | 16, 1 << 24 | 1, -1] {
+            assert_eq!(Cue::parse(bad), None, "{bad}");
+        }
+        // It is no part of the wish.
+        assert!(!Wish::default().set(f::CUE, 1));
+    }
+
+    #[test]
+    fn patterns_begin_and_end_by_themselves_within_the_limit() {
+        let bright = wish(effect::STEADY).picture(0);
+        for s in SHAPES {
+            for c in 0..=colour::LAST {
+                let cue = Cue {
+                    amount: 100,
+                    ..Cue::new(s, c)
+                };
+                for base in [DARK, bright] {
+                    let mut seen = 0;
+                    for ms in (0..3 * CUE_MS).step_by(25) {
+                        let p = cue.over(&base, ms, 100);
+                        assert_eq!(p.is_some(), cue.stays() || ms < CUE_MS, "{s} at {ms}");
+                        if let Some(p) = p {
+                            assert!(milliamps(&p) <= MOST_MA);
+                            seen = seen.max(p.iter().filter(|l| **l != [0; 3]).count());
+                        }
+                    }
+                    assert!(seen >= 5, "{s} {c}");
+                }
+            }
+        }
+        assert_eq!(Cue::NONE.over(&DARK, 0, 100), None);
+    }
+
+    #[test]
+    fn each_shape_moves_its_own_way() {
+        let at = |s, part: u32| {
+            let p = Cue::new(s, colour::CYAN).over(&DARK, CUE_MS * part / 100, 100);
+            let p = p.unwrap();
+            let lit = |k: usize| p[k] != [0; 3];
+            // Middle of the top, of the bottom, of the left and right side.
+            [7, 31, 43, 19].map(lit)
+        };
+        assert_eq!(at(shape::RISE, 5), [false, true, false, false]);
+        assert_eq!(at(shape::RISE, 85), [true, false, false, false]);
+        assert_eq!(at(shape::FALL, 5), [true, false, false, false]);
+        assert_eq!(at(shape::FALL, 85), [false, true, false, false]);
+        assert_eq!(at(shape::SWEEP, 5), [false, false, true, false]);
+        assert_eq!(at(shape::SWEEP, 80), [false, false, false, true]);
+        // Clockwise: right, bottom, left.
+        assert_eq!(at(shape::ROUND, 22), [false, false, false, true]);
+        assert_eq!(at(shape::ROUND, 72), [false, false, true, false]);
+        assert_eq!(at(shape::GLOW, 20), [true; 4]);
+        // Two glows with less light between them.
+        let level = |ms| {
+            let p = Cue::new(shape::TWICE, colour::CYAN).over(&DARK, ms, 40);
+            p.unwrap()[0][2]
+        };
+        assert!(level(80) > 35 && level(430) < 3 && level(530) > 35);
+    }
+
+    #[test]
+    fn the_bar_shows_its_amount() {
+        let lit = |amount| {
+            let p = Cue::bar(colour::GREEN, amount).over(&DARK, 0, 100).unwrap();
+            p.iter().filter(|l| l[1] > 30).count()
+        };
+        assert_eq!((lit(0), lit(100)), (0, COUNT));
+        let all: std::vec::Vec<_> = (0..=100).map(lit).collect();
+        assert!(all.windows(2).all(|w| w[0] <= w[1]));
+        assert!((22..=26).contains(&lit(50)), "{}", lit(50));
+        let p = Cue::bar(colour::GREEN, 20).over(&DARK, 0, 100).unwrap();
+        assert!(p[31][1] > 0 && p[7] == [0; 3], "from the bottom");
     }
 
     #[test]
