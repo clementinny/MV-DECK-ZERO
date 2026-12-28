@@ -7,7 +7,7 @@
 use crate::model::LiveCommand as Command;
 use mv_deck::hal::{Devices, RecordingTransport, SetError, SimControl, SimTransport, Transport};
 use mv_deck::link::{LinkState, Session};
-use mv_deck::protocol::Deframer;
+use mv_deck::protocol::{panel_usb, Deframer};
 use mv_deck::rawlog::{Limits, RawLog};
 use mv_deck::record::Recorder;
 use mv_deck::sim::Faults;
@@ -17,11 +17,19 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TrySe
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Chunks the queue can hold before the reader drops data.
-const QUEUE: usize = 64;
-/// Chunks the log writer can fall behind before the UI drops log data.
-const LOG_QUEUE: usize = 256;
+/// Chunks the queue can hold before the reader drops data. The interface
+/// empties it four times a second or more, and a fast port can deliver a few
+/// bytes at a time: 921 600 baud in chunks of 16 bytes fills 1 440 places in
+/// 250 ms.
+const QUEUE: usize = 4096;
+/// Chunks the log writer can fall behind before the UI drops log data. It
+/// takes everything the queue above can hold at once.
+const LOG_QUEUE: usize = QUEUE + 256;
 const SERIAL_TIMEOUT: Duration = Duration::from_millis(50);
+/// While a new program is sent, each part waits for the answer to the last.
+const QUICK_TIMEOUT: Duration = Duration::from_millis(2);
+/// Time in one frame for sending a program.
+const UPDATE_SLICE: Duration = Duration::from_millis(14);
 const REOPEN_AFTER: Duration = Duration::from_millis(1_000);
 pub const BAUDS: [u32; 2] = [115_200, 921_600];
 
@@ -85,16 +93,55 @@ impl SourceSpec {
     }
 }
 
+/// One serial port of this computer.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Port {
+    pub path: String,
+    /// It belongs to the deck's panel controller.
+    pub deck: bool,
+    /// The deck's connector or module behind it, such as RS485. Such a port
+    /// carries no controller link.
+    pub connector: Option<&'static str>,
+}
+
+impl Port {
+    /// What the system knows about a port: vendor, product and interface.
+    pub fn new(path: String, usb: Option<(u16, u16, Option<u8>)>) -> Self {
+        let interface = usb.and_then(|(vid, pid, interface)| {
+            ((vid, pid) == (panel_usb::VID, panel_usb::PID)).then_some(interface)
+        });
+        Self {
+            path,
+            deck: interface.is_some(),
+            connector: interface.flatten().and_then(panel_usb::connector),
+        }
+    }
+}
+
 /// Serial ports the system reports, sorted by name. Empty if enumeration
 /// is unavailable; a path can still be given with --serial.
-pub fn list_ports() -> Vec<String> {
-    let mut ports: Vec<String> = serialport::available_ports()
+pub fn list_ports() -> Vec<Port> {
+    let mut ports: Vec<Port> = serialport::available_ports()
         .unwrap_or_default()
         .into_iter()
-        .map(|p| p.port_name)
+        .map(|p| {
+            let usb = match p.port_type {
+                serialport::SerialPortType::UsbPort(u) => Some((u.vid, u.pid, u.interface)),
+                _ => None,
+            };
+            Port::new(p.port_name, usb)
+        })
         .collect();
     ports.sort();
     ports
+}
+
+/// The ports that can carry a controller link.
+pub fn link_ports(all: Vec<Port>) -> Vec<String> {
+    all.into_iter()
+        .filter(|p| p.connector.is_none())
+        .map(|p| p.path)
+        .collect()
 }
 
 enum Control {
@@ -114,6 +161,8 @@ pub struct PortState {
     pub open: AtomicBool,
     pub reconnects: AtomicU64,
     pub error: Mutex<Option<String>>,
+    /// Look for things to send more often.
+    quick: AtomicBool,
 }
 
 impl PortState {
@@ -132,10 +181,30 @@ impl PortState {
 type LogChunk = (bool, u64, Vec<u8>);
 
 struct LogSink {
-    tx: SyncSender<LogChunk>,
+    /// `None` once the session has stopped: the writer then finishes the file.
+    tx: Option<SyncSender<LogChunk>>,
+    writer: Option<std::thread::JoinHandle<()>>,
     dir: PathBuf,
     written: Arc<AtomicU64>,
     error: Arc<Mutex<Option<String>>>,
+}
+
+impl LogSink {
+    /// Queue a chunk for the writer. False when the queue is full.
+    fn push(&self, chunk: LogChunk) -> bool {
+        self.tx.as_ref().is_some_and(|t| t.try_send(chunk).is_ok())
+    }
+}
+
+impl Drop for LogSink {
+    /// Wait for the writer, so closing the application cannot cut off the
+    /// end of a recording.
+    fn drop(&mut self) {
+        self.tx = None;
+        if let Some(w) = self.writer.take() {
+            let _ = w.join();
+        }
+    }
 }
 
 /// Host-side live session. All counters are visible in the UI.
@@ -195,6 +264,11 @@ impl Live {
         self.epoch.elapsed().as_micros() as u64
     }
 
+    /// The instant that is time 0 of this link.
+    pub fn epoch(&self) -> Instant {
+        self.epoch
+    }
+
     pub fn running(&self) -> bool {
         self.worker.is_some()
     }
@@ -204,12 +278,15 @@ impl Live {
     }
 
     /// Start a fresh session from `self.source`. Previous history is cleared.
-    pub fn start(&mut self, wake: impl Fn() + Send + 'static) {
+    /// The caller polls: received data does not redraw the screen by itself.
+    pub fn start(&mut self) {
         self.stop();
         self.deframer = Deframer::default();
         self.session = Session::default();
         self.recorder = Recorder::with_correction(self.correction);
+        let meter_cal = std::mem::take(&mut self.devices.meter_cal);
         self.devices = Devices::default();
+        self.devices.meter_cal = meter_cal;
         self.devices.passive = self.source.is_recording();
         self.write_errors = Arc::new(AtomicU64::new(0));
         self.host_drops = Arc::new(AtomicU64::new(0));
@@ -231,7 +308,6 @@ impl Live {
             stop: Arc::clone(&stop),
             drops: Arc::clone(&self.host_drops),
             epoch: self.epoch,
-            wake: Box::new(wake),
         };
         let (name, port) = (self.source.clone(), Arc::clone(&self.port));
         let write_errors = Arc::clone(&self.write_errors);
@@ -278,7 +354,7 @@ impl Live {
         let written = Arc::new(AtomicU64::new(0));
         let error = Arc::new(Mutex::new(None));
         let (w, e, d) = (Arc::clone(&written), Arc::clone(&error), dir.clone());
-        std::thread::Builder::new()
+        let writer = std::thread::Builder::new()
             .name("raw-log".into())
             .spawn(move || {
                 let fail = |msg: String| {
@@ -332,7 +408,8 @@ impl Live {
             })
             .expect("spawn log thread");
         LogSink {
-            tx,
+            tx: Some(tx),
+            writer: Some(writer),
             dir,
             written,
             error,
@@ -343,6 +420,11 @@ impl Live {
     pub fn stop(&mut self) {
         if let Some(w) = self.worker.take() {
             w.stop.store(true, Ordering::Relaxed);
+        }
+        // The writer empties its queue and flushes in the background, so a
+        // slow disk does not freeze the interface.
+        if let Some(log) = &mut self.log {
+            log.tx = None;
         }
     }
 
@@ -365,6 +447,7 @@ impl Live {
             Command::TripProtection => SimControl::TripProtection,
             Command::TripCutoff => SimControl::TripCutoff,
             Command::ToggleModule => SimControl::ToggleModule,
+            Command::Battery => SimControl::Battery,
             _ => return,
         };
         if !self.source.is_hardware() {
@@ -372,10 +455,87 @@ impl Live {
         }
     }
 
+    /// Choose what hangs on the simulated DC supply.
+    pub fn simulate_load(&self, load: mv_deck::sim::Load) {
+        if let (Some(w), false) = (&self.worker, self.source.is_hardware()) {
+            let _ = w.ctl.send(Control::Sim(SimControl::Load(load)));
+        }
+    }
+
+    /// Let the simulator's numbered sender walk away and back.
+    pub fn simulate_walk(&self, on: bool) {
+        if let (Some(w), false) = (&self.worker, self.source.is_hardware()) {
+            let _ = w.ctl.send(Control::Sim(SimControl::Walk(on)));
+        }
+    }
+
     /// Check a SET against what the controller reported and queue it.
     pub fn set(&mut self, sub: u8, field: u8, value: i32, what: &str) -> Result<u16, SetError> {
         let now = self.now_us();
         let r = self.devices.set(now, sub, field, value, what);
+        self.flush();
+        r
+    }
+
+    /// Let a new program go on. Several parts fit into one call: one for
+    /// each frame of the screen would take minutes.
+    pub fn drive_update(&mut self, s: &mut mv_deck::update::Sending) {
+        use mv_deck::update::Step;
+        let end = Instant::now() + UPDATE_SLICE;
+        loop {
+            let now = self.now_us();
+            s.drive(&mut self.devices, now);
+            self.flush();
+            let sends = matches!(s.step, Step::Begin | Step::Data(_));
+            self.port.quick.store(sends, Ordering::Relaxed);
+            if !sends || Instant::now() >= end {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            self.poll();
+        }
+    }
+
+    pub fn stop_update(&mut self, s: &mut mv_deck::update::Sending) {
+        let now = self.now_us();
+        self.port.quick.store(false, Ordering::Relaxed);
+        s.stop(&mut self.devices, now);
+        self.flush();
+    }
+
+    /// Ask the RP2040 to restart into its loader.
+    pub fn ask_for_loader(&mut self) -> u16 {
+        let now = self.now_us();
+        let r = mv_deck::update::ask_for_loader(&mut self.devices, now);
+        self.flush();
+        r
+    }
+
+    /// Shake the deck once.
+    pub fn vibrate(&mut self, effect: u8, strength: u8) -> bool {
+        let now = self.now_us();
+        let live = self.state() == Some(LinkState::Live);
+        let done = live && self.devices.vibrate(now, effect, strength);
+        self.flush();
+        done
+    }
+
+    /// Send an infrared signal.
+    pub fn send_infrared(&mut self, s: &mv_deck::infrared::Signal) -> Result<(), SetError> {
+        let now = self.now_us();
+        let r = self.devices.send_infrared(now, s);
+        self.flush();
+        r
+    }
+
+    /// Send one packet with a radio that is armed.
+    pub fn send_packet(
+        &mut self,
+        radio: mv_deck::protocol::radio::Radio,
+        data: &[u8],
+    ) -> Result<u16, SetError> {
+        let now = self.now_us();
+        let r = self.devices.send_packet(now, radio, data);
         self.flush();
         r
     }
@@ -389,7 +549,7 @@ impl Live {
         match &self.worker {
             Some(w) => {
                 if let Some(log) = &self.log {
-                    if log.tx.try_send((true, self.now_us(), out.clone())).is_err() {
+                    if !log.push((true, self.now_us(), out.clone())) {
                         self.log_drops += 1;
                     }
                 }
@@ -399,6 +559,12 @@ impl Live {
                 self.write_errors.fetch_add(1, Ordering::Relaxed);
             }
         }
+    }
+
+    /// Someone waits for an answer, or an output needs its keepalive on
+    /// time, so [`Self::poll`] should run often.
+    pub fn urgent(&self) -> bool {
+        self.running() && (self.devices.awaited() || self.devices.something_on())
     }
 
     /// Drain queued bytes through the deframer, session and recorder, and
@@ -418,7 +584,7 @@ impl Live {
                 Err(e) => session.error(e),
             });
             if let Some(log) = &self.log {
-                if log.tx.try_send((false, host_us, bytes)).is_err() {
+                if !log.push((false, host_us, bytes)) {
                     self.log_drops += 1;
                 }
             }
@@ -430,6 +596,12 @@ impl Live {
 
     pub fn host_drops(&self) -> u64 {
         self.host_drops.load(Ordering::Relaxed)
+    }
+
+    /// The log writer has closed its files.
+    pub fn log_finished(&self) -> bool {
+        let writer = self.log.as_ref().and_then(|l| l.writer.as_ref());
+        writer.is_none_or(|w| w.is_finished())
     }
 
     /// Session folder, bytes written and any log error.
@@ -445,7 +617,6 @@ struct WorkerCtx {
     stop: Arc<AtomicBool>,
     drops: Arc<AtomicU64>,
     epoch: Instant,
-    wake: Box<dyn Fn() + Send>,
 }
 
 impl WorkerCtx {
@@ -453,10 +624,7 @@ impl WorkerCtx {
     fn send(&self, bytes: Vec<u8>) -> bool {
         let host_us = self.epoch.elapsed().as_micros() as u64;
         match self.tx.try_send((host_us, bytes)) {
-            Ok(()) => {
-                (self.wake)();
-                true
-            }
+            Ok(()) => true,
             Err(TrySendError::Full(_)) => {
                 self.drops.fetch_add(1, Ordering::Relaxed);
                 true
@@ -512,6 +680,8 @@ pub struct SerialTransport {
     dev: Option<Box<dyn serialport::SerialPort>>,
     opened_once: bool,
     retry_at: Option<Instant>,
+    /// The port waits only [`QUICK_TIMEOUT`] now.
+    quick: bool,
 }
 
 impl SerialTransport {
@@ -524,6 +694,7 @@ impl SerialTransport {
             dev: None,
             opened_once: false,
             retry_at: None,
+            quick: false,
         }
     }
 
@@ -546,11 +717,16 @@ impl Transport for SerialTransport {
                 std::thread::sleep(SERIAL_TIMEOUT);
                 return Ok(0);
             }
-            match serialport::new(&self.path, self.baud)
+            let mut port = serialport::new(&self.path, self.baud)
                 .timeout(SERIAL_TIMEOUT)
-                .parity(self.parity)
-                .open()
-            {
+                .parity(self.parity);
+            // The deck's ports work while DTR is up. Linux raises it by
+            // itself. Windows does not, and other boards may use the line
+            // for a reset, so it is raised for the deck's ports only.
+            if cfg!(windows) && list_ports().iter().any(|p| p.deck && p.path == self.path) {
+                port = port.dtr_on_open(true);
+            }
+            match port.open() {
                 Ok(d) => {
                     if self.opened_once {
                         self.port.reconnects.fetch_add(1, Ordering::Relaxed);
@@ -559,6 +735,7 @@ impl Transport for SerialTransport {
                     self.port.set_error(None);
                     self.port.open.store(true, Ordering::Relaxed);
                     self.dev = Some(d);
+                    self.quick = false;
                 }
                 Err(e) => {
                     let msg = describe_open_error(&self.path, &e);
@@ -570,6 +747,13 @@ impl Transport for SerialTransport {
         let Some(dev) = self.dev.as_mut() else {
             return Ok(0);
         };
+        let quick = self.port.quick.load(Ordering::Relaxed);
+        if quick != self.quick {
+            let wait = if quick { QUICK_TIMEOUT } else { SERIAL_TIMEOUT };
+            if dev.set_timeout(wait).is_ok() {
+                self.quick = quick;
+            }
+        }
         match dev.read(buf) {
             Ok(n) => Ok(n),
             Err(e)
@@ -616,6 +800,10 @@ fn describe_open_error(path: &str, e: &serialport::Error) -> String {
 
 /// Where exported captures go: the platform's per-user data folder.
 pub fn captures_dir() -> PathBuf {
+    // Tests write nothing into the home folder of whoever runs them.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("mv-deck-test-{}", std::process::id()));
+    }
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
@@ -646,7 +834,7 @@ mod tests {
     fn worker_streams_and_faults_are_counted() {
         let mut live = Live::default();
         live.log_root = None;
-        live.start(|| {});
+        live.start();
         wait(&mut live, 700);
         assert!(live.session.stats.frames > 10, "{:?}", live.session.stats);
         assert_eq!(live.session.state(live.now_us()), LinkState::Live);
@@ -683,14 +871,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let mut live = Live::default();
         live.log_root = Some(root.clone());
-        live.start(|| {});
+        live.start();
         wait(&mut live, 600);
         live.stop();
         let received = live.bytes;
         let (dir, _, err) = live.log_status().unwrap();
         assert!(err.is_none(), "{err:?}");
-        drop(live); // closes the log channel; the writer flushes and exits
-        std::thread::sleep(Duration::from_millis(200));
+        drop(live); // returns once the writer has finished the file
         assert!(dir
             .file_name()
             .unwrap()
@@ -723,8 +910,13 @@ mod tests {
             path: "/dev/mv-deck-no-such-port".into(),
             baud: 115_200,
         };
-        live.start(|| {});
-        wait(&mut live, 300);
+        live.start();
+        // Windows lists its ports first, which can take a while.
+        let end = Instant::now() + Duration::from_secs(10);
+        while live.port.error().is_none() && Instant::now() < end {
+            wait(&mut live, 20);
+        }
+        wait(&mut live, 200);
         assert!(live.running());
         assert!(!live.port.open.load(Ordering::Relaxed));
         let e = live.port.error().expect("an error is reported");
@@ -761,7 +953,7 @@ mod tests {
             path: path.trim().to_owned(),
             baud: 115_200,
         };
-        live.start(|| {});
+        live.start();
         wait(&mut live, 1_500);
         assert!(live.port.error().is_none(), "{:?}", live.port.error());
         let s = live.session.stats;
@@ -798,5 +990,26 @@ mod tests {
         }
         .is_hardware());
         assert_eq!(SourceSpec::Simulator.label(), "Simulated controller");
+    }
+
+    /// A fast port fills the time between two screen updates with small
+    /// pieces; none may be dropped.
+    #[test]
+    fn the_queues_hold_a_quarter_second_of_the_fastest_port() {
+        let pieces = 921_600 / 10 / 16 / 4;
+        assert!(pieces < QUEUE);
+        let (tx, rx) = sync_channel(QUEUE);
+        let drops = Arc::new(AtomicU64::new(0));
+        let ctx = WorkerCtx {
+            tx,
+            stop: Arc::new(AtomicBool::new(false)),
+            drops: Arc::clone(&drops),
+            epoch: Instant::now(),
+        };
+        for _ in 0..pieces {
+            assert!(ctx.send(vec![0; 16]));
+        }
+        assert_eq!(drops.load(Ordering::Relaxed), 0);
+        assert_eq!(rx.try_iter().count(), pieces);
     }
 }

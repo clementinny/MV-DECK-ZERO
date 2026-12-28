@@ -71,15 +71,38 @@ pub fn subtitle(v: View) -> &'static str {
         View::Diagnostics => tr("This computer and the links"),
         View::Bluetooth => tr("Bluetooth on this computer"),
         View::Modules => tr("Every module, found or missing"),
-        View::Bench => tr("Guided board checks, B1 to B14"),
+        View::Update => tr("The programs of the ESP32 and RP2040"),
+        View::Bench => tr("Guided board checks, B1 to B42"),
         View::Terminal => tr("Serial ports, with NMEA and Modbus"),
+        View::Can => tr("Listens on a CAN bus, never sends"),
+        View::Radio => tr("Hears LoRa, CC1101 and nRF24"),
+        View::Timeline => tr("Everything heard, on one time axis"),
+        View::Files => tr("Captures and memory sticks"),
+        View::Jobs => tr("Captures, notes and settings of one repair"),
+        View::Gps => tr("Position, exact time and satellites"),
+        View::Tilt => tr("Spirit level, angles and turns"),
+        View::OnAir => tr("Microphone or a song, inside a shielded box"),
+        View::Clock => tr("The time, also without a network"),
+        View::Remote => tr("Your infrared remotes in one place"),
+        View::Tags => tr("NFC tags and 125 kHz cards"),
+        View::Surface => tr("How warm a surface is, without touching it"),
+        View::Battery => tr("What is left, and for how long"),
+        View::Curve => tr("What current a part takes at each voltage"),
+        View::LinkTest => tr("How far a radio link reaches, and where it fails"),
+        View::Wifi => tr("Networks nearby, their channels and strength"),
+        View::CalBook => tr("When each meter was compared, and its drift"),
+        View::Screen => tr("Brightness, and when it rests"),
+        View::Camera => tr("A look inside, enlarged, with photos"),
+        View::Lights => tr("Running lights round the edge"),
+        View::Lock => tr("A PIN against curious hands"),
+        View::Fm => tr("Broadcast stations through the SDR receiver"),
         View::Sources => tr("Data sources and capabilities"),
         View::Settings => tr("Calibration and preferences"),
         _ => "",
     }
 }
 
-fn tile_title(v: View) -> &'static str {
+pub(crate) fn tile_title(v: View) -> &'static str {
     match v {
         View::Dashboard => tr("Replay"),
         View::Live => tr("Power monitor"),
@@ -101,6 +124,21 @@ fn shortcut(v: View) -> &'static str {
         View::Spectrum => "0",
         View::Diagnostics => "D",
         View::Terminal => "T",
+        View::Can => "K",
+        View::Radio => "L",
+        View::Fm => "F",
+        View::Gps => "G",
+        View::Tilt => "V",
+        View::OnAir => "X",
+        View::Clock => "W",
+        View::Remote => "Q",
+        View::Tags => "U",
+        View::Surface => "Y",
+        View::Battery => "S",
+        View::Curve => "Z",
+        View::Timeline => "E",
+        View::Files => "A",
+        View::Jobs => "J",
         View::Sources => "5",
         View::Settings => "6",
         _ => "",
@@ -526,7 +564,7 @@ fn paint_stage(
     let label = crate::tf!("Open {}", tile_title(view));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
     let down = resp.is_pointer_button_down_on();
-    p.rect_filled(r, 2, if down { MUTED } else { TEXT });
+    p.rect_filled(r, 2, if down { MUTED } else { ACCENT });
     p.text(
         pos2(r.center().x - 2.0, r.center().y),
         Align2::CENTER_CENTER,

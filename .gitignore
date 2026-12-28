@@ -10,3 +10,13 @@ build/
 .env
 .env.*
 target/
+*-bak
+fp-info-cache
+*.kicad_prl
+
+# Board routing
+*.dsn
+*.ses
+*.drc.json
+hardware/*/*.xml
+logs/

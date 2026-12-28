@@ -7,3 +7,9 @@ description = "Hardware-independent input logic for the MV-DECK ZERO panel contr
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+mv-deck-protocol = { path = "../../protocol" }
+# The same versions as the firmware uses.
+pio = "0.3"
+embassy-usb = { version = "0.6", default-features = false }

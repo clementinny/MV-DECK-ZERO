@@ -219,6 +219,7 @@ pub fn show(ui: &mut Ui, area: Rect, st: &mut SettingsState, live: &Live) -> Vec
                 .desired_width(110.0)
                 .align(Align2::LEFT_CENTER);
             let r = u.add_sized(vec2(110.0, TOUCH), edit);
+            widgets::name(&r, tr("Other shunt value"));
             let enter = r.lost_focus() && u.input(|i| i.key_pressed(egui::Key::Enter));
             if button(u, tr("Set"), Tone::Normal, vec2(64.0, TOUCH)).clicked() || enter {
                 out.push(Action::Settings(Cmd::ShuntFromText));
@@ -372,6 +373,7 @@ pub fn show(ui: &mut Ui, area: Rect, st: &mut SettingsState, live: &Live) -> Vec
                 .align(Align2::LEFT_CENTER);
             let w = (u.available_width() - 2.0 * 6.0 - 76.0 - 92.0).max(80.0);
             let r = u.add_sized(vec2(w, TOUCH), edit);
+            widgets::name(&r, tr("Folder path"));
             let enter = r.lost_focus() && u.input(|i| i.key_pressed(egui::Key::Enter));
             if button(u, tr("Use"), Tone::Normal, vec2(76.0, TOUCH)).clicked() || enter {
                 out.push(Action::Settings(Cmd::CapturesFromText));
@@ -457,6 +459,25 @@ pub fn show(ui: &mut Ui, area: Rect, st: &mut SettingsState, live: &Live) -> Vec
     };
     ui.painter()
         .text(pos2(b.left(), y), Align2::LEFT_TOP, note, body(12.0), FAINT);
+
+    y += 17.0;
+    let lab = ui.painter().text(
+        pos2(b.left(), y + TOUCH / 2.0),
+        Align2::LEFT_CENTER,
+        tr("Look"),
+        body(13.5),
+        MUTED,
+    );
+    let look = Rect::from_min_max(pos2(lab.right() + 12.0, y), pos2(b.right(), y + TOUCH));
+    row(ui, look, |u| {
+        u.spacing_mut().item_spacing.x = 4.0;
+        for (name, neon) in [(tr("Graphite"), false), (tr("Neon"), true)] {
+            let on = st.settings.neon == neon;
+            if toggle(u, name, on, vec2(110.0, TOUCH)).clicked() && !on {
+                out.push(Action::Settings(Cmd::Neon(neon)));
+            }
+        }
+    });
 
     // Interface language, beside the keys button.
     let ly = b.bottom() - 26.0 - TOUCH;

@@ -822,22 +822,31 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mv-deck-panel"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
+ "cortex-m",
  "cortex-m-rt",
  "embassy-executor",
  "embassy-futures",
  "embassy-rp",
  "embassy-time",
  "embassy-usb",
+ "embedded-io-async 0.7.0",
+ "fixed",
  "mv-deck-panel-logic",
  "mv-deck-protocol",
  "panic-halt",
+ "smart-leds",
 ]
 
 [[package]]
 name = "mv-deck-panel-logic"
 version = "0.1.0"
+dependencies = [
+ "embassy-usb",
+ "mv-deck-protocol",
+ "pio",
+]
 
 [[package]]
 name = "mv-deck-protocol"

@@ -13,21 +13,25 @@ const POINTS_PER_DETENT: f32 = 40.0;
 /// Shortcut table, also rendered in the help strip.
 pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Space", "play / pause"),
-    ("← →", "step one report"),
+    ("← →  /  ↑ ↓", "step one report / speed"),
     ("[ ] or wheel", "dial: scrub"),
     ("C or F14", "dial: coarse / fine"),
     ("N / P", "next / previous miss"),
     ("Home / End", "start / end"),
-    ("↑ ↓", "speed"),
     ("O", "open CSV"),
     ("1 … 6", "replay, compare, power, sources, settings"),
     ("7 8 9 0", "DC supply, sensors, generator, spectrum"),
-    ("B D M R", "bench tests, diagnostics, multimeter, RF"),
-    ("Esc or F13 (FN)", "home"),
+    (
+        "A B D E F G",
+        "files, bench, diagnostics, timeline, FM, GPS",
+    ),
+    ("J K L M R T", "jobs, CAN, radio, meter, RF, terminal"),
+    ("Q U V W", "remote, tags, tilt, clock"),
+    ("S X Y Z", "battery, FM transmitter, thermometer, I–V curve"),
+    ("Esc / F13 (FN)", "back / home"),
     ("F11", "full screen"),
     ("Tab or ← ↑ → ↓", "move between controls"),
-    ("H", "this help"),
-    ("Esc", "back"),
+    ("H / I", "this help / explain the controls"),
 ];
 
 /// Turns wheel motion into whole detents. Mouse wheels report lines; touch
@@ -106,6 +110,7 @@ pub fn keyboard(input: &mut InputState, focused: bool, pad: bool, typing: bool) 
     key(Key::O, Action::OpenBrowser, &mut out);
     key(Key::F11, Action::ToggleFullscreen, &mut out);
     key(Key::H, Action::ToggleHelp, &mut out);
+    key(Key::I, Action::Explain, &mut out);
     key(Key::Num1, Action::Show(View::Dashboard), &mut out);
     key(Key::Num2, Action::Show(View::Replay), &mut out);
     key(Key::Num3, Action::Show(View::Compare), &mut out);
@@ -116,11 +121,26 @@ pub fn keyboard(input: &mut InputState, focused: bool, pad: bool, typing: bool) 
     key(Key::Num8, Action::Show(View::Sensors), &mut out);
     key(Key::Num9, Action::Show(View::Generator), &mut out);
     key(Key::Num0, Action::Show(View::Spectrum), &mut out);
+    key(Key::A, Action::Show(View::Files), &mut out);
+    key(Key::J, Action::Show(View::Jobs), &mut out);
     key(Key::B, Action::Show(View::Bench), &mut out);
     key(Key::D, Action::Show(View::Diagnostics), &mut out);
+    key(Key::E, Action::Show(View::Timeline), &mut out);
+    key(Key::F, Action::Show(View::Fm), &mut out);
+    key(Key::G, Action::Show(View::Gps), &mut out);
+    key(Key::K, Action::Show(View::Can), &mut out);
+    key(Key::L, Action::Show(View::Radio), &mut out);
     key(Key::M, Action::Show(View::Meter), &mut out);
     key(Key::R, Action::Show(View::Rf), &mut out);
     key(Key::T, Action::Show(View::Terminal), &mut out);
+    key(Key::V, Action::Show(View::Tilt), &mut out);
+    key(Key::X, Action::Show(View::OnAir), &mut out);
+    key(Key::Q, Action::Show(View::Remote), &mut out);
+    key(Key::U, Action::Show(View::Tags), &mut out);
+    key(Key::Y, Action::Show(View::Surface), &mut out);
+    key(Key::S, Action::Show(View::Battery), &mut out);
+    key(Key::Z, Action::Show(View::Curve), &mut out);
+    key(Key::W, Action::Show(View::Clock), &mut out);
     // The panel's FN key goes home from anywhere.
     key(Key::F13, Action::Home, &mut out);
     if input.consume_key(Modifiers::COMMAND, Key::O) {

@@ -6,9 +6,10 @@
 use mv_deck_protocol as wire;
 
 pub use wire::{
-    capability, channel, command, crc16, field, level, module, state_flag, status, subsystem,
-    Calibration, Device, EncodeError, FrameError, Quality, Unit, HEADER_LEN, MAX_BODY, MAX_ENCODED,
-    MAX_PAYLOAD, MAX_WIRE, VERSION,
+    can, capability, channel, clock, command, crc16, field, haptic, infrared, level, lights, meter,
+    module, nfc, onair, panel_usb, power, radio, state_flag, status, subsystem, tone, transmit,
+    update, Calibration, Device, EncodeError, FrameError, Motion as WireMotion, Quality, Unit,
+    HEADER_LEN, MAX_BODY, MAX_ENCODED, MAX_PAYLOAD, MAX_WIRE, VERSION,
 };
 
 /// COBS-encode `data` and append it to `out`, without a delimiter.
@@ -65,6 +66,33 @@ pub enum Message {
     Log {
         level: u8,
         text: String,
+    },
+    /// CAN frames as [`can::Records`].
+    Can {
+        records: Vec<u8>,
+    },
+    /// The payload of a [`radio::Packet`].
+    Packet {
+        payload: Vec<u8>,
+    },
+    /// The payload of [`radio::Levels`].
+    Levels {
+        payload: Vec<u8>,
+    },
+    Motion {
+        motion: WireMotion,
+    },
+    /// The payload of an [`nfc::Tag`].
+    Tag {
+        payload: Vec<u8>,
+    },
+    /// The payload of an [`nfc::Memory`].
+    TagMemory {
+        payload: Vec<u8>,
+    },
+    /// The payload of an [`infrared::Part`].
+    Infrared {
+        payload: Vec<u8>,
     },
     Unknown {
         kind: u8,
@@ -152,6 +180,43 @@ impl Message {
                 level: *level,
                 text: text.as_bytes(),
             },
+            Self::Can { records } => wire::Message::Can { records },
+            Self::Packet { payload } => radio::Packet::parse(payload).map_or(
+                wire::Message::Unknown {
+                    kind: 0x14,
+                    payload,
+                },
+                |packet| wire::Message::Packet { packet },
+            ),
+            Self::Levels { payload } => radio::Levels::parse(payload).map_or(
+                wire::Message::Unknown {
+                    kind: 0x15,
+                    payload,
+                },
+                |levels| wire::Message::Levels { levels },
+            ),
+            Self::Motion { motion } => wire::Message::Motion { motion: *motion },
+            Self::Tag { payload } => nfc::Tag::parse(payload).map_or(
+                wire::Message::Unknown {
+                    kind: 0x18,
+                    payload,
+                },
+                |tag| wire::Message::Tag { tag },
+            ),
+            Self::TagMemory { payload } => nfc::Memory::parse(payload).map_or(
+                wire::Message::Unknown {
+                    kind: 0x19,
+                    payload,
+                },
+                |part| wire::Message::TagMemory { part },
+            ),
+            Self::Infrared { payload } => infrared::Part::parse(payload).map_or(
+                wire::Message::Unknown {
+                    kind: 0x17,
+                    payload,
+                },
+                |part| wire::Message::Infrared { part },
+            ),
             Self::Unknown { kind, payload } => wire::Message::Unknown {
                 kind: *kind,
                 payload,
@@ -231,6 +296,25 @@ impl From<wire::Message<'_>> for Message {
             wire::Message::Log { level, text } => Self::Log {
                 level,
                 text: String::from_utf8_lossy(text).into_owned(),
+            },
+            wire::Message::Packet { packet } => Self::Packet {
+                payload: packet.write(&mut [0; MAX_PAYLOAD]).to_vec(),
+            },
+            wire::Message::Levels { levels } => Self::Levels {
+                payload: levels.write(&mut [0; MAX_PAYLOAD]).to_vec(),
+            },
+            wire::Message::Can { records } => Self::Can {
+                records: records.to_vec(),
+            },
+            wire::Message::Motion { motion } => Self::Motion { motion },
+            wire::Message::Tag { tag } => Self::Tag {
+                payload: tag.write(&mut [0; MAX_PAYLOAD]).to_vec(),
+            },
+            wire::Message::TagMemory { part } => Self::TagMemory {
+                payload: part.write(&mut [0; MAX_PAYLOAD]).to_vec(),
+            },
+            wire::Message::Infrared { part } => Self::Infrared {
+                payload: part.write(&mut [0; MAX_PAYLOAD]).to_vec(),
             },
             wire::Message::Unknown { kind, payload } => Self::Unknown {
                 kind,
@@ -385,6 +469,17 @@ mod tests {
                     },
                 },
                 "04 01 12 03 04 60 e3 16 04 01 02 01 04 40 4b 4c 03 19 ae 00",
+            ),
+            (
+                "CAN frame 0x123 and a remote request for 0x18DA10F1",
+                Frame {
+                    seq: 4,
+                    ticks: 1_600_000,
+                    message: Message::Can {
+                        records: vec![0x23, 1, 0, 0, 2, 0xAB, 0, 0xF1, 0x10, 0xDA, 0xD8, 8],
+                    },
+                },
+                "04 01 13 04 01 03 6a 18 03 23 01 01 03 02 ab 08 f1 10 da d8 08 6f 02 00",
             ),
         ]
     }

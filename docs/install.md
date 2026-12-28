@@ -29,7 +29,7 @@ Every CI run on GitHub publishes ready-made files. Open the repository, then **A
 | --- | --- | --- |
 | `mv-deck-arm64` | `mv-deck_<version>_arm64.deb` | the NanoPi |
 | `mv-deck-panel-uf2` | `mv-deck-panel.uf2` | the RP2040 panel controller |
-| `mv-deck-sensor-esp32` | `mv-deck-sensor-merged.bin`, `mv-deck-sensor.elf` | the ESP32 |
+| `mv-deck-sensor-esp32` | `mv-deck-sensor-merged.bin` for the first programming, `mv-deck-sensor.bin` for later ones, `mv-deck-sensor.elf` | the ESP32 |
 | `mv-deck-amd64` | the same package for an x86-64 Linux PC | optional |
 
 Each artifact downloads as a `.zip`; unzip it first.
@@ -49,11 +49,12 @@ sudo apt install ./mv-deck_0.1.0_arm64.deb
 - `mv-deck-doctor`: read-only checks of the board for MV-DECK ZERO (step 5);
 - `mv-deck-linkmon`: decodes a controller link on the terminal;
 - `mv-deck-simstream`: a synthetic stream for tests without hardware;
-- the menu entry, the icon and the autostart entry that Settings can switch on.
+- the menu entry, the icon and the autostart entry that Settings can switch on;
+- the programs of the two controllers that belong to this version, in `/usr/share/mv-deck/firmware`. **Modules → Programs** installs them once the controllers have been programmed for the first time (steps 7 and 9).
 
 ## Wi-Fi and Bluetooth
 
-The M.2 module is sold as "AC200". FriendlyELEC lists the RTL8822CS as its SDIO module, with Wi-Fi on SDIO and Bluetooth on a serial line. **Neither has been tried on this deck yet.** Use FriendlyELEC's image first, because it carries the drivers. `mv-deck-doctor` then says whether the module is seen, whether a driver uses it, and whether Bluetooth is blocked. The app's Bluetooth page, under Diagnostics, uses BlueZ, which `apt` installs with the package.
+The M.2 module is sold as "AC200". FriendlyELEC lists the RTL8822CS as its SDIO module, with Wi-Fi on SDIO and Bluetooth on a serial line. **Neither has been tried on this deck yet.** Use FriendlyELEC's image first, because it carries the drivers. `mv-deck-doctor` then says whether the module is seen, whether a driver uses it, and whether Bluetooth is blocked. The app's Bluetooth page, under Diagnostics, uses BlueZ, which `apt` installs with the package. The Wi-Fi page asks NetworkManager. If another program manages the network, it says that NetworkManager is not running; joining networks stays the business of the Linux desktop.
 
 ## 4. Serial port access
 
@@ -64,6 +65,28 @@ sudo usermod -aG dialout $USER
 ```
 
 Without this, MV-DECK ZERO shows **HARDWARE · NO PORT** with a hint about `dialout`.
+
+A camera needs the group `video`. Most systems give it to the person at the screen by themselves; if the Camera page says that Linux does not let it read the camera:
+
+```bash
+sudo usermod -aG video $USER
+```
+
+## The screen's brightness
+
+**Screen** in the application sets it. If the screen takes its brightness over the HDMI cable, its own light changes; `ddcutil`, which `apt` installs with the package, talks to it. Many 7-inch screens do not, and then only the picture gets darker. To find out:
+
+```bash
+ddcutil detect
+```
+
+**Good:** it names the screen and says `VCP version`. If it says that it has no permission, send the output of the next command: the rule in the package gives the group `dialout` only the wires in the HDMI cable, and their name on this board is a guess.
+
+```bash
+cat /sys/class/i2c-dev/i2c-*/name
+```
+
+Do not add your user to the group `i2c`: it could then also reach the board's power chip.
 
 ## 5. Run the doctor
 
@@ -138,6 +161,24 @@ mv-deck-linkmon /dev/ttyS6
 
 HELLO, then a HEARTBEAT every 0.5 s, LOG lines naming the INA226 and the VL53L0X, and zero CRC and framing errors. That is check B7. Then connect it in the app: **Sources → Connect** on `/dev/ttyS6`. **Send:** the first 30 lines of `linkmon`.
 
+## Time without a network
+
+Set the time zone once; the clocks themselves keep UTC:
+
+```bash
+sudo timedatectl set-timezone Europe/Bucharest
+```
+
+With a network, Linux gets the time by itself. Without one there are two ways to keep it, and either is enough:
+
+- **The DS3231 on the ESP32** (J133), accurate to about a minute a year. The package runs `mv-deck-clock` at every start, before the desktop. It gives the clock's time to Linux unless the network has already done so. The **Clock** application shows and sets it. To see what happened at the last start:
+
+  ```bash
+  journalctl -b -u mv-deck-clock
+  ```
+
+- **The NanoPi's own clock chip**, an HYM8563, which Linux reads by itself. It only needs a 3 V battery with a 2-pin 1.25 mm plug on the board's RTC socket (Molex 53398-0271). Check the polarity against the board's markings before plugging it in. A chip with an ordinary crystal like this one can drift by about a minute a month.
+
 ## 10. Calibration
 
 In MV-DECK ZERO, open **Settings** (the gear button, or key 6) while the ESP32 is streaming:
@@ -155,7 +196,7 @@ sudo apt install librtlsdr2
 echo 'blacklist dvb_usb_rtl28xxu' | sudo tee /etc/modprobe.d/rtl-sdr.conf
 ```
 
-Unplug and replug the receiver, run `mv-deck-doctor` (the `rtl-sdr` lines should be OK), then open **Spectrum → RTL-SDR**. **Send:** a photo of the spectrum at 433.92 MHz and the receiver name shown in the badge.
+Unplug and replug the receiver, run `mv-deck-doctor` (the `rtl-sdr` lines should be OK), then open **Spectrum → RTL-SDR**. For the FM radio, `sudo apt install pulseaudio-utils`, open **FM radio → RTL-SDR → Listen** and press **Search**. **Send:** a photo of the spectrum at 433.92 MHz and the receiver name shown in the badge.
 
 ## 12. Language and recordings
 
@@ -166,6 +207,15 @@ Unplug and replug the receiver, run `mv-deck-doctor` (the `rtl-sdr` lines should
 
 **Settings → Start-up → Full screen at login → On.** It writes `~/.config/autostart/mv-deck.desktop`; **Off** removes it. The Linux desktop stays underneath. **Windowed**, **Quit**, F11 or Esc on the dashboard returns to it.
 
+**Low battery.** With MVZ-PWR fitted, the app shuts Linux down before the battery is empty. That works only while the app is running, so start it at login, and from the deck's own screen: a session over SSH may not be allowed to switch the computer off. The package also installs `/usr/lib/systemd/system-shutdown/mv-deck-poweroff`. After every power-off, not a restart, it asks the ESP32 on `/dev/ttyS6` to cut the deck's power 10 s later. Nothing happens without MVZ-PWR.
+
+**Processor speed.** Below 7.5 V the app lowers the processor's top speed to at most 60 %, because full speed could then overload the deck's main switch. Above 7.7 V for a minute it is raised again. The package's `mv-deck-cpufreq` gives the group `dialout` the right to write this one setting at every start, and only on a NanoPi R76S. If Battery (key S) says that the processor could not be slowed, look at:
+
+```sh
+ls -l /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq
+systemctl status mv-deck-cpufreq
+```
+
 ## 14. Small-screen comfort
 
 At 1024 × 600 the LXQt panel and other applications are small for touch. In **Preferences → LXQt Settings → Appearance** raise the font size, and in the panel settings raise its height. MV-DECK ZERO itself is already laid out for this resolution.
@@ -175,6 +225,7 @@ At 1024 × 600 the LXQt panel and other applications are small for touch. In **P
 | What | Where |
 | --- | --- |
 | Settings | `~/.config/mv-deck/settings.conf` |
+| Multimeter calibration | `~/.config/mv-deck/meter-calibration.csv` |
 | Bench checklist verdicts | `~/.config/mv-deck/bench.conf` |
 | Bench reports | `~/.local/share/mv-deck/captures/bench/bench-<unix time>.md`, or `bench/` in the folder chosen in Settings |
 | Session logs (raw bytes and receive times) | `~/.local/share/mv-deck/captures/sessions/`, or the folder chosen in Settings |

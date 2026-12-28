@@ -10,8 +10,11 @@
 //! the requests a host sent (`tx-NNNN.bin` in a session folder), which
 //! carry no HELLO.
 #![forbid(unsafe_code)]
+use mv_deck::can::frame_text;
 use mv_deck::link::{Event, Session};
-use mv_deck::protocol::{Deframer, Message, Unit};
+use mv_deck::protocol::can::Records;
+use mv_deck::protocol::{infrared, nfc, radio, Deframer, Message, Unit};
+use mv_deck::radio::mhz_text;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -85,6 +88,61 @@ fn describe(m: &Message) -> String {
             if flags & 1 != 0 { " (writable)" } else { "" }
         ),
         Message::Log { level, text } => format!("LOG {level} {text}"),
+        Message::Can { records } => {
+            let frames: Vec<String> = Records::new(records).map(|f| frame_text(&f)).collect();
+            format!("CAN {}", frames.join(" "))
+        }
+        Message::Packet { payload } => match radio::Packet::parse(payload) {
+            Some(p) => format!(
+                "PACKET {} {} {} bytes {:02X?}",
+                mv_deck::radio::name(p.radio),
+                mhz_text(p.khz as i32),
+                p.length,
+                p.data
+            ),
+            None => "PACKET malformed".into(),
+        },
+        Message::Levels { payload } => match radio::Levels::parse(payload) {
+            Some(l) => format!(
+                "LEVELS {} from {}, {} points",
+                mv_deck::radio::name(l.radio),
+                mhz_text(l.first_khz as i32),
+                l.values.len()
+            ),
+            None => "LEVELS malformed".into(),
+        },
+        Message::Tag { payload } => nfc::Tag::parse(payload).map_or_else(
+            || "TAG malformed".into(),
+            |t| {
+                let uid = mv_deck::tags::hex(t.uid, ":");
+                format!("TAG {} {uid} ATQA {:04X} SAK {:02X}", t.number, t.atqa, t.sak)
+            },
+        ),
+        Message::TagMemory { payload } => nfc::Memory::parse(payload).map_or_else(
+            || "TAG_MEMORY malformed".into(),
+            |m| {
+                let n = m.bytes.len();
+                format!("TAG_MEMORY {}: {n} from {} of {}", m.number, m.first, m.total)
+            },
+        ),
+        Message::Infrared { payload } => match infrared::Part::parse(payload) {
+            Some(p) => format!(
+                "INFRARED signal {} from {} of {}: {:?}",
+                p.number,
+                p.first,
+                p.total,
+                p.lengths().collect::<Vec<_>>()
+            ),
+            None => "INFRARED malformed".into(),
+        },
+        Message::Motion { motion: m } => format!(
+            "MOTION {:?} mg {:.1?} °/s {:?} {:?}",
+            m.acceleration,
+            m.rotation
+                .map(|v| f64::from(v) / f64::from(mv_deck::protocol::WireMotion::PER_DEGREE)),
+            m.quality,
+            m.calibration
+        ),
         Message::Unknown { kind, payload } => {
             format!("UNKNOWN type {kind:#04x}, {} bytes", payload.len())
         }

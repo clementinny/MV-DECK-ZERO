@@ -9,19 +9,46 @@
 mod bench;
 mod bluetooth;
 mod browser;
+mod calbook;
+mod camera;
+mod clock;
+mod cpu;
+mod cues;
+mod curve;
+mod events;
+mod files;
+mod fm;
+mod gps;
+mod haptics;
 pub mod i18n;
 mod i18n_ro;
 mod input;
 mod inventory;
+mod jobs;
+mod lights;
+mod linktest;
 mod live;
 mod loader;
+mod lock;
 mod model;
+mod neon;
+mod onair;
+mod places;
+mod power;
+mod remote;
 mod rfbench;
+mod saver;
+mod screen;
 mod sdr;
 mod settings;
+mod sound;
+mod surface;
+mod tags;
 mod terminal;
 mod theme;
 mod ui;
+mod update;
+mod wifi;
 
 use std::path::PathBuf;
 
@@ -37,10 +64,11 @@ Opens the bundled synthetic demo, or the given capture.
   --size WxH     window size in logical pixels, default 1024x600
   --view NAME    first view: home, dashboard, replay, compare, power, supply,
                  sensors, generator, multimeter, rf, spectrum,
-                 diagnostics, bluetooth, bench, sources or
-                 settings
+                 terminal, can, radio, fm, onair, remote, tags, gps, tilt, clock, thermometer, battery, curve, link-test, wifi, calibrations, programs, screen, camera, lights, lock,
+                 timeline, files, jobs, diagnostics, modules, bluetooth, bench, sources or settings
                  (default: the start view chosen in Settings, normally home)
-  --simulate     start the simulated controller stream and open Live
+  --simulate     start the simulated controller stream; opens Live unless
+                 --view names another
   --compare FILE open Compare with this capture as B
   --play DIR     play a recorded session folder back in every application
   --serial PORT  stream from a controller, e.g. /dev/ttyACM0, /dev/ttyS6@921600 or COM5;
@@ -69,6 +97,9 @@ fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args, Str
         compare: None,
         play: None,
     };
+    // A page asked for by name wins over the one an option would open,
+    // whatever their order.
+    let mut named = None;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.to_str() {
@@ -106,7 +137,7 @@ fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args, Str
             }
             Some("--view") => {
                 let v = it.next().ok_or("--view needs a name")?;
-                out.view = Some(
+                named = Some(
                     model::View::from_key(&v.to_string_lossy())
                         .ok_or("unknown --view name; see --help for the list")?,
                 );
@@ -118,6 +149,7 @@ fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args, Str
             _ => return Err(USAGE.into()),
         }
     }
+    out.view = named.or(out.view);
     Ok(out)
 }
 
@@ -176,12 +208,13 @@ fn main() -> ExitCode {
                 shell.play_session(dir);
                 shell.app.apply(model::Action::Show(view));
             } else if let Some(source) = serial.next() {
-                shell.start_source(&cc.egui_ctx, source);
+                shell.start_source(source);
+                shell.app.apply(model::Action::Show(view));
                 for more in serial {
-                    shell.add_source(&cc.egui_ctx, more);
+                    shell.add_source(more);
                 }
             } else if simulate {
-                shell.start_simulation(&cc.egui_ctx);
+                shell.start_simulation();
             }
             Ok(Box::new(shell))
         }),
@@ -231,6 +264,20 @@ mod arg_tests {
         let a = p(&["--simulate"]).unwrap();
         assert!(a.simulate);
         assert_eq!(a.view, Some(model::View::Live));
+        for order in [
+            ["--view", "can", "--simulate"],
+            ["--simulate", "--view", "can"],
+        ] {
+            assert_eq!(p(&order).unwrap().view, Some(model::View::Can));
+        }
+        for v in model::View::EVERY {
+            let word = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()) == v.key();
+            assert!(
+                USAGE.split_whitespace().any(word),
+                "--help lacks {}",
+                v.key()
+            );
+        }
         let a = p(&["--serial", "/dev/ttyACM0@921600"]).unwrap();
         assert_eq!(
             a.serial,

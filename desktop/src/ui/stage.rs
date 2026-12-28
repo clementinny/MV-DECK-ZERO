@@ -290,7 +290,10 @@ impl Shell {
                         let (v, u) = mv_deck::meter::format(unit, r.value);
                         (v, u.to_owned())
                     } else {
-                        (tr(super::meter::outside(f)).to_owned(), String::new())
+                        (
+                            tr(super::meter::outside(&link.devices, f)).to_owned(),
+                            String::new(),
+                        )
                     }
                 });
                 Stage {
@@ -299,6 +302,118 @@ impl Shell {
                     color: TEXT,
                     art: sensor(link, channel::METER, unit, 1.0, MINT)
                         .unwrap_or_else(|| Art::Rows(Vec::new())),
+                }
+            }
+            View::Lights => {
+                let w = self.prefs.settings.lights;
+                Stage {
+                    seam: tr("BRIGHTNESS").into(),
+                    value: Some((w.brightness.to_string(), "%".into())),
+                    color: TEXT,
+                    art: Art::Rows(vec![
+                        (tr("Effect").to_owned(), super::lights::name(w).to_owned()),
+                        (tr("Speed").to_owned(), format!("{} / 10", w.speed)),
+                    ]),
+                }
+            }
+            View::Camera => empty(tr("The camera is on only while its page is open.")),
+            View::Screen => {
+                let s = &self.prefs.settings;
+                let after = |m: u16| match m {
+                    0 => tr("Never").to_owned(),
+                    m => format!("{m} min"),
+                };
+                Stage {
+                    seam: tr("BRIGHTNESS").into(),
+                    value: Some((s.screen_percent.to_string(), "%".into())),
+                    color: TEXT,
+                    art: Art::Rows(vec![
+                        (tr("Darker after").to_owned(), after(s.screen_darker_after)),
+                        (tr("Off after").to_owned(), after(s.screen_off_after)),
+                    ]),
+                }
+            }
+            View::Lock => {
+                let set = self.lock.is_set();
+                let word = if set { tr("PIN SET") } else { tr("NO PIN") };
+                Stage {
+                    seam: word.into(),
+                    value: None,
+                    color: TEXT,
+                    art: Art::Rows(vec![(
+                        tr("Locks by itself").to_owned(),
+                        match self.prefs.settings.lock_after {
+                            _ if !set => "—".into(),
+                            0 => tr("Never").into(),
+                            m => format!("{m} min"),
+                        },
+                    )]),
+                }
+            }
+            View::CalBook => {
+                let book = &self.calbook.book;
+                if book.is_empty() {
+                    return empty(tr("Nothing calibrated yet"));
+                }
+                let row = |i: &mv_deck::calbook::Item| {
+                    let last = book.latest(*i).map(|e| crate::bench::utc(e.at));
+                    let last = last.map_or_else(|| "—".into(), |d| d[..10].to_owned());
+                    (super::calbook::item_name(*i), last)
+                };
+                Stage {
+                    seam: tr("CALIBRATED SO FAR").into(),
+                    value: None,
+                    color: TEXT,
+                    art: Art::Rows(book.items().iter().take(5).map(row).collect()),
+                }
+            }
+            View::Wifi => {
+                let all = self.wifi.networks();
+                let Some(n) = all.first() else {
+                    return empty(match &self.wifi.report {
+                        Some(Err(e)) => e,
+                        _ => tr("The list appears when you open it."),
+                    });
+                };
+                Stage {
+                    seam: super::wifi::word(&self.wifi).0,
+                    value: Some((n.signal.to_string(), "%".into())),
+                    color: TEXT,
+                    art: Art::Rows(
+                        all.iter()
+                            .take(4)
+                            .map(|n| (super::wifi::shown_name(n), format!("{} %", n.signal)))
+                            .collect(),
+                    ),
+                }
+            }
+            View::LinkTest => {
+                let Some(t) = &self.link_test.test else {
+                    return empty(tr("Nothing counted yet."));
+                };
+                Stage {
+                    seam: tr("LOST PACKETS").into(),
+                    value: super::linktest::loss(t).map(|v| (v, "%".into())),
+                    color: TEXT,
+                    art: Art::Rows(vec![
+                        (tr("Arrived").to_owned(), t.received.to_string()),
+                        (tr("Lost").to_owned(), t.lost.to_string()),
+                    ]),
+                }
+            }
+            View::Curve => {
+                if !any {
+                    return empty(none);
+                }
+                let Some(t) = &self.curve.trace else {
+                    return empty(tr("Nothing measured yet."));
+                };
+                let points = t.points.len().to_string();
+                Stage {
+                    seam: super::curve::describe(t),
+                    value: None,
+                    color: TEXT,
+                    art: Art::Rows(vec![(tr("Points").to_owned(), points)]),
                 }
             }
             View::Rf => {
@@ -384,6 +499,321 @@ impl Shell {
                     value: Some((t.received.to_string(), tr("bytes").into())),
                     color: TEXT,
                     art: Art::Rows(rows),
+                }
+            }
+            View::Jobs => {
+                let j = &self.jobs;
+                if j.list.is_empty() {
+                    return empty(tr("There are no jobs yet."));
+                }
+                // The open job with its last notes, or else the newest jobs.
+                let shown = j.selected.as_ref() == self.prefs.settings.job.as_ref();
+                let rows = match (&j.selected, &j.record) {
+                    (Some(name), Some(Ok(r))) if shown => {
+                        let notes = r.notes.iter().rev().take(4);
+                        let notes = notes.map(|n| {
+                            let day = n.at.get(5..16).unwrap_or_default().to_owned();
+                            (day, super::truncate(&n.text, 44))
+                        });
+                        let first = (String::new(), super::truncate(name, 44));
+                        std::iter::once(first).chain(notes).collect()
+                    }
+                    _ => {
+                        let e = j.list.iter().take(5);
+                        e.map(|e| (String::new(), super::truncate(&e.name, 44)))
+                            .collect()
+                    }
+                };
+                Stage {
+                    seam: String::new(),
+                    value: Some((j.list.len().to_string(), tr("jobs").into())),
+                    color: TEXT,
+                    art: Art::Rows(rows),
+                }
+            }
+            View::Files => {
+                let f = &self.files;
+                if f.items.is_empty() {
+                    return empty(tr(
+                        "Nothing has been saved yet. Sessions, exports and saved events appear here.",
+                    ));
+                }
+                let size = |i: &crate::files::Item| {
+                    if i.dir {
+                        tr("folder").to_owned()
+                    } else {
+                        crate::browser::human_bytes(i.bytes)
+                    }
+                };
+                let rows = f.items.iter().take(5);
+                let rows = rows.map(|i| (size(i), super::truncate(&i.name, 44)));
+                let free = f.place().and_then(|p| p.space).map(|(free, _)| {
+                    let text = crate::browser::human_bytes(free);
+                    let (n, unit) = text.split_once(' ').unwrap_or((&text, ""));
+                    (n.to_owned(), crate::tf!("{} free", unit))
+                });
+                Stage {
+                    seam: String::new(),
+                    value: free,
+                    color: TEXT,
+                    art: Art::Rows(rows.collect()),
+                }
+            }
+            View::Timeline => {
+                let (tl, now) = self.timeline_data();
+                if tl.range().is_none() {
+                    return empty(tr("Start a source, or open a port in Terminal."));
+                }
+                let mut rows = Vec::new();
+                let mut at = now + 1;
+                while let Some(i) = tl
+                    .step(at, false, Some(mv_deck::timeline::Lane::Controller), false)
+                    .filter(|_| rows.len() < 5)
+                {
+                    let (what, value) = super::timeline::words(&i);
+                    rows.push((what, value.chars().take(40).collect()));
+                    at = i.t_us;
+                }
+                Stage {
+                    seam: String::new(),
+                    value: Some((tl.problems().to_string(), tr("problems").into())),
+                    color: TEXT,
+                    art: Art::Rows(rows),
+                }
+            }
+            View::Battery => {
+                let (word, _) = super::battery::word(&self.power);
+                let Some(b) = self.power.shown else {
+                    return empty(word);
+                };
+                let left = super::battery::time_left(&self.power);
+                Stage {
+                    seam: word.into(),
+                    value: Some((format!("{:.2}", f64::from(b.reading.uv) / 1e6), "V".into())),
+                    color: TEXT,
+                    art: Art::Rows(vec![(
+                        tr("Time left, estimated").to_owned(),
+                        left.unwrap_or_else(|| "—".into()),
+                    )]),
+                }
+            }
+            View::Surface => {
+                if !any {
+                    return empty(none);
+                }
+                let link = self.surface_link();
+                let e = self.prefs.settings.emissivity;
+                let t = |r: Option<crate::surface::Raw>| r.and_then(|r| r.surface(e));
+                let Some(now) = t(self.surface.shown(link).map(|r| r.raw)) else {
+                    return empty(super::surface::word(&self.surface, link).0);
+                };
+                let say = |v: Option<f64>| {
+                    v.map_or("—".into(), |v| {
+                        format!("{} °C", super::surface::degrees(v))
+                    })
+                };
+                Stage {
+                    seam: super::surface::word(&self.surface, link).0.into(),
+                    value: Some((super::surface::degrees(now), "°C".into())),
+                    color: TEXT,
+                    art: Art::Rows(vec![
+                        (tr("Warmest").to_owned(), say(t(self.surface.warmest))),
+                        (tr("Coldest").to_owned(), say(t(self.surface.coldest))),
+                    ]),
+                }
+            }
+            View::Tags => {
+                let link = self.link_for(capability::NFC);
+                let seen = self.tags.seen(link);
+                match seen.first() {
+                    None => empty(tr(
+                        "Shows what is on NFC tags and the numbers of 125 kHz cards.",
+                    )),
+                    Some((_, s)) => Stage {
+                        seam: String::new(),
+                        value: None,
+                        color: TEXT,
+                        art: Art::Rows(vec![(tr("Last tag").to_owned(), s.what.number())]),
+                    },
+                }
+            }
+            View::Remote => empty(tr(
+                "Learns the keys of your remote controls and sends them.",
+            )),
+            View::Clock => {
+                if !any {
+                    return empty(none);
+                }
+                let link = self.link_for(capability::CLOCK);
+                let word = super::clock::word(link).0;
+                let Some(t) = super::clock::time(link) else {
+                    return empty(word);
+                };
+                let (day, time, _) = super::gps::clock(t);
+                Stage {
+                    seam: word.into(),
+                    value: Some((time, String::new())),
+                    color: TEXT,
+                    art: Art::Rows(vec![(tr("Date").to_owned(), day)]),
+                }
+            }
+            View::OnAir => {
+                use mv_deck::protocol::field::fm as f;
+                if !any {
+                    return empty(none);
+                }
+                let link = self.link_for(capability::FM_TRANSMITTER);
+                let get = |x| link.devices.value(subsystem::FM_TRANSMITTER, x);
+                let Some(khz) = get(f::FREQUENCY) else {
+                    return empty(tr("This controller has no FM transmitter"));
+                };
+                let on = get(f::ON) == Some(1);
+                let percent = get(f::PERCENT).unwrap_or(0);
+                Stage {
+                    seam: String::new(),
+                    value: Some((format!("{:.1}", f64::from(khz) / 1e3), "MHz".into())),
+                    color: if on { ORANGE } else { TEXT },
+                    art: Art::Rows(vec![
+                        (
+                            tr("Transmitter").into(),
+                            if on { tr("ON AIR") } else { tr("OFF") }.into(),
+                        ),
+                        (tr("Power").into(), format!("{percent} %")),
+                    ]),
+                }
+            }
+            View::Tilt => {
+                if !any {
+                    return empty(none);
+                }
+                let link = self.link_for(capability::MOTION);
+                let s = self.tilt.shown(link, &self.prefs.settings);
+                let Some(t) = &s.tilt else {
+                    return empty(tr("The motion sensor sends nothing"));
+                };
+                let mut rows: Vec<(String, String)> = super::tilt::sides(t)
+                    .into_iter()
+                    .map(|(l, v)| (l.to_owned(), v))
+                    .collect();
+                if let Some(v) = s.turned {
+                    rows.push((tr("Turned").into(), super::tilt::turn_text(v)));
+                }
+                Stage {
+                    seam: s.word.into(),
+                    value: Some((format!("{:.1}°", t.total), String::new())),
+                    color: TEXT,
+                    art: Art::Rows(rows),
+                }
+            }
+            View::Gps => {
+                let Some(f) = self.gps.fix() else {
+                    return empty(tr(
+                        "Position, height, speed and exact time from satellites.",
+                    ));
+                };
+                let sats = self.gps.satellites();
+                let mut rows = Vec::new();
+                match super::gps::place(f) {
+                    Some([(lat, ns), (lon, ew)]) => {
+                        rows.push((tr("Position").to_owned(), format!("{lat}° {ns}")));
+                        rows.push((String::new(), format!("{lon}° {ew}")));
+                    }
+                    None => rows.push((tr("Position").to_owned(), tr("No position").to_owned())),
+                }
+                if let Some(u) = f.unix() {
+                    let (day, time, local) = super::gps::clock(u);
+                    let zone = if local { "" } else { " UTC" };
+                    rows.push((tr("Time").to_owned(), format!("{time}{zone}")));
+                    rows.push((String::new(), day));
+                }
+                Stage {
+                    seam: super::gps::word(&self.gps).0.into(),
+                    value: Some((
+                        sats.iter().filter(|s| s.used).count().to_string(),
+                        tr("satellites").into(),
+                    )),
+                    color: TEXT,
+                    art: Art::Rows(rows),
+                }
+            }
+            View::Fm => {
+                let st = &self.fm;
+                let (word, _) = super::fm::reception(st);
+                let levels = &st.status.levels;
+                Stage {
+                    seam: word.into(),
+                    value: Some((super::fm::mhz(st.khz), "MHz".into())),
+                    color: if st.on() { TEXT } else { MUTED },
+                    art: if levels.is_empty() {
+                        Art::Rows(
+                            st.favourites
+                                .iter()
+                                .map(|f| (tr("Kept").into(), format!("{} MHz", super::fm::mhz(*f))))
+                                .collect(),
+                        )
+                    } else {
+                        Art::Levels(levels.clone())
+                    },
+                }
+            }
+            View::Radio => {
+                let link = self.link_for(capability::RADIO);
+                if !any {
+                    return empty(none);
+                }
+                let logs = &link.devices.radios;
+                let total: u64 = logs.iter().map(|l| l.total).sum();
+                if total == 0 {
+                    return empty(tr("Open it and press Listen or Scan."));
+                }
+                let mut heard: Vec<_> = mv_deck::protocol::radio::Radio::ALL
+                    .into_iter()
+                    .zip(logs)
+                    .flat_map(|(r, l)| l.packets.iter().rev().take(6).map(move |p| (r, p)))
+                    .collect();
+                heard.sort_by_key(|(_, p)| std::cmp::Reverse(p.t_us));
+                Stage {
+                    seam: String::new(),
+                    value: Some((total.to_string(), tr("packets").into())),
+                    color: TEXT,
+                    art: Art::Rows(
+                        heard
+                            .iter()
+                            .take(6)
+                            .map(|(r, p)| {
+                                let text = p.text().unwrap_or_else(|| p.hex());
+                                let text = text.chars().take(24).collect();
+                                (mv_deck::radio::name(*r).to_owned(), text)
+                            })
+                            .collect(),
+                    ),
+                }
+            }
+            View::Can => {
+                let link = self.link_for(capability::CAN);
+                if !any {
+                    return empty(none);
+                }
+                let t = &link.devices.can;
+                if t.total == 0 {
+                    return empty(tr("Open it and press Listen to hear the bus."));
+                }
+                let mut rows: Vec<_> = t.rows().collect();
+                rows.sort_by_key(|r| std::cmp::Reverse(r.last_us));
+                Stage {
+                    seam: String::new(),
+                    value: Some((t.rows().len().to_string(), tr("identifiers").into())),
+                    color: TEXT,
+                    art: Art::Rows(
+                        rows.iter()
+                            .take(6)
+                            .map(|r| {
+                                let data: Vec<String> =
+                                    r.last.bytes().iter().map(|b| format!("{b:02X}")).collect();
+                                (mv_deck::can::id_text(&r.last), data.join(" "))
+                            })
+                            .collect(),
+                    ),
                 }
             }
             View::Sources => {

@@ -307,9 +307,10 @@ impl fmt::Display for LoadError {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     /// The launcher.
+    #[default]
     Home,
     Dashboard,
     Replay,
@@ -331,10 +332,56 @@ pub enum View {
     Bluetooth,
     /// Every module and whether it answers. Opens from Diagnostics.
     Modules,
-    /// Guided bench checklist, B1 to B14.
+    /// The controllers' programs. Opens from Modules.
+    Update,
+    /// Guided bench checklist, B1 to B42.
     Bench,
     /// Serial terminal with NMEA and Modbus decoders.
     Terminal,
+    /// CAN bus listener.
+    Can,
+    /// LoRa, CC1101 and nRF24, listening.
+    Radio,
+    /// Broadcast FM through the SDR receiver.
+    Fm,
+    /// The FM transmitter.
+    OnAir,
+    /// Infrared remote controls.
+    Remote,
+    /// NFC and 125 kHz tags.
+    Tags,
+    /// Position, time and satellites.
+    Gps,
+    /// How the deck lies, from the motion sensor.
+    Tilt,
+    /// The deck's own clock.
+    Clock,
+    /// The infrared thermometer.
+    Surface,
+    /// The battery, and what is held back for it.
+    Battery,
+    /// Current against voltage, with the DC supply.
+    Curve,
+    /// Numbered packets counted along the way.
+    LinkTest,
+    /// Wi-Fi networks nearby.
+    Wifi,
+    /// The history of every calibration.
+    CalBook,
+    /// Brightness, and when the screen rests.
+    Screen,
+    /// The deck's camera.
+    Camera,
+    /// The running lights round the edge.
+    Lights,
+    /// The PIN and when it locks.
+    Lock,
+    /// Everything heard, on one time axis.
+    Timeline,
+    /// Captures and memory sticks.
+    Files,
+    /// Captures, notes and settings of one repair.
+    Jobs,
     Sources,
     Settings,
 }
@@ -342,7 +389,7 @@ pub enum View {
 impl View {
     /// The Replay application's own tabs.
     pub const REPLAY_TABS: [Self; 3] = [Self::Dashboard, Self::Replay, Self::Compare];
-    pub const EVERY: [Self; 18] = [
+    pub const EVERY: [Self; 41] = [
         Self::Home,
         Self::Dashboard,
         Self::Replay,
@@ -357,8 +404,31 @@ impl View {
         Self::Diagnostics,
         Self::Bluetooth,
         Self::Modules,
+        Self::Update,
         Self::Bench,
         Self::Terminal,
+        Self::Can,
+        Self::Radio,
+        Self::Fm,
+        Self::OnAir,
+        Self::Remote,
+        Self::Tags,
+        Self::Gps,
+        Self::Tilt,
+        Self::Clock,
+        Self::Surface,
+        Self::Battery,
+        Self::Curve,
+        Self::LinkTest,
+        Self::Wifi,
+        Self::CalBook,
+        Self::Screen,
+        Self::Camera,
+        Self::Lights,
+        Self::Lock,
+        Self::Timeline,
+        Self::Files,
+        Self::Jobs,
         Self::Sources,
         Self::Settings,
     ];
@@ -379,8 +449,31 @@ impl View {
             Self::Diagnostics => tr("Diagnostics"),
             Self::Bluetooth => "Bluetooth",
             Self::Modules => tr("Modules"),
+            Self::Update => tr("Programs"),
             Self::Bench => tr("Bench tests"),
             Self::Terminal => tr("Terminal"),
+            Self::Can => tr("CAN bus"),
+            Self::Radio => tr("Radio"),
+            Self::Fm => tr("FM radio"),
+            Self::OnAir => tr("FM transmitter"),
+            Self::Remote => tr("Remote control"),
+            Self::Tags => tr("Tags"),
+            Self::Gps => "GPS",
+            Self::Tilt => tr("Tilt"),
+            Self::Clock => tr("Clock"),
+            Self::Surface => tr("Thermometer"),
+            Self::Battery => tr("Battery"),
+            Self::Curve => tr("I–V curve"),
+            Self::LinkTest => tr("Link test"),
+            Self::Wifi => "Wi-Fi",
+            Self::CalBook => tr("Calibrations"),
+            Self::Screen => tr("Screen"),
+            Self::Camera => tr("Camera"),
+            Self::Lights => tr("Lights"),
+            Self::Lock => tr("Lock"),
+            Self::Timeline => tr("Timeline"),
+            Self::Files => tr("Files"),
+            Self::Jobs => tr("Jobs"),
             Self::Sources => tr("Sources"),
             Self::Settings => tr("Settings"),
         }
@@ -403,8 +496,31 @@ impl View {
             Self::Diagnostics => "diagnostics",
             Self::Bluetooth => "bluetooth",
             Self::Modules => "modules",
+            Self::Update => "programs",
             Self::Bench => "bench",
             Self::Terminal => "terminal",
+            Self::Can => "can",
+            Self::Radio => "radio",
+            Self::Fm => "fm",
+            Self::OnAir => "onair",
+            Self::Remote => "remote",
+            Self::Tags => "tags",
+            Self::Gps => "gps",
+            Self::Tilt => "tilt",
+            Self::Clock => "clock",
+            Self::Surface => "thermometer",
+            Self::Battery => "battery",
+            Self::Curve => "curve",
+            Self::LinkTest => "link-test",
+            Self::Wifi => "wifi",
+            Self::CalBook => "calibrations",
+            Self::Screen => "screen",
+            Self::Camera => "camera",
+            Self::Lights => "lights",
+            Self::Lock => "lock",
+            Self::Timeline => "timeline",
+            Self::Files => "files",
+            Self::Jobs => "jobs",
             Self::Sources => "sources",
             Self::Settings => "settings",
         }
@@ -424,18 +540,40 @@ impl View {
 
 /// Launcher entries, top to bottom. Compare opens from Replay; Settings has
 /// the gear in the top bar.
-pub const TILES: [View; 12] = [
+pub const TILES: [View; 34] = [
     View::Dashboard,
     View::Bench,
     View::Live,
     View::Supply,
+    View::Curve,
     View::Meter,
+    View::CalBook,
     View::Generator,
     View::Rf,
     View::Spectrum,
     View::Sensors,
+    View::Surface,
+    View::Tilt,
+    View::Clock,
+    View::Battery,
     View::Terminal,
+    View::Can,
+    View::Radio,
+    View::LinkTest,
+    View::Wifi,
+    View::Fm,
+    View::OnAir,
+    View::Remote,
+    View::Tags,
+    View::Gps,
+    View::Timeline,
+    View::Camera,
+    View::Files,
+    View::Jobs,
     View::Diagnostics,
+    View::Lights,
+    View::Screen,
+    View::Lock,
     View::Sources,
 ];
 /// The launcher is one list, so every direction moves by one entry.
@@ -470,11 +608,15 @@ pub enum Action {
     DismissError,
     ToggleFullscreen,
     ToggleHelp,
+    /// Open or close the explanations of the controls.
+    Explain,
     Live(LiveCommand),
     /// Pick a second capture for Compare.
     OpenCompare,
     /// Pick a recorded session to play back in every application.
     OpenSession,
+    /// Choose a song for the FM transmitter.
+    OpenSong,
     /// Exchange the main and the compared capture.
     SwapCompare,
     /// Write a shareable SVG of the main capture.
@@ -494,8 +636,228 @@ pub enum Action {
     Bench(BenchCommand),
     Meter(MeterCommand),
     Rf(RfCommand),
+    Curve(CurveCommand),
+    Link(LinkCommand),
+    Wifi(WifiCommand),
+    CalBook(CalBookCommand),
+    Update(UpdateCommand),
+    Lock(LockCommand),
+    Screen(ScreenCommand),
+    Camera(CameraCommand),
+    Lights(LightsCommand),
     Bluetooth(BluetoothCommand),
     Terminal(TerminalCommand),
+    Can(CanCommand),
+    Radio(RadioCommand),
+    Fm(FmCommand),
+    Gps(GpsCommand),
+    Tilt(TiltCommand),
+    OnAir(OnAirCommand),
+    Remote(RemoteCommand),
+    Tags(TagsCommand),
+    Surface(SurfaceCommand),
+    /// Give the deck's clock this time.
+    SetClock(crate::clock::Source),
+    Timeline(TimelineCommand),
+    Files(FilesCommand),
+    Jobs(JobsCommand),
+    Power(PowerCommand),
+}
+
+/// Answers to the panel shown when the battery is almost empty, and the
+/// battery view's choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerCommand {
+    ShutDown,
+    KeepOn,
+    Dismiss,
+    /// Equal packs side by side, 1 or 2.
+    Packs(u8),
+    /// Let unused parts rest.
+    Save(bool),
+}
+
+/// Requests from the lock and its number keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockCommand {
+    /// A digit, or `<` to erase one.
+    Key(char),
+    Enter,
+    Cancel,
+    /// Lock the screen.
+    Now,
+    /// Set the PIN, or change it.
+    Set,
+    Remove,
+    /// Lock after this many minutes without a touch; 0 for never.
+    After(u16),
+    OutputsOff,
+}
+
+/// Requests from the screen with the controllers' programs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateCommand {
+    /// Look for files again.
+    Look,
+    /// Choose the next file for this controller.
+    Next(mv_deck::update::Kind),
+    /// Ask whether to install it.
+    Ask(mv_deck::update::Kind),
+    Cancel,
+    Install(mv_deck::update::Kind),
+    Stop,
+}
+
+/// Requests from the screen's own page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenCommand {
+    /// Brightness in %.
+    Set(u8),
+    /// Steps of 5 %.
+    Step(i32),
+    DarkerAfter(u16),
+    OffAfter(u16),
+    OffNow,
+    /// How strong the deck shakes at a press, 0 to 3.
+    Vibration(u8),
+}
+
+/// Requests from the lights' page. The numbers are the protocol's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightsCommand {
+    Effect(i32),
+    Colour(i32),
+    /// In %.
+    Brightness(i32),
+    /// Steps of 5 %.
+    Step(i32),
+    /// Steps, 1 to 10 in all.
+    Speed(i32),
+    /// Play the show of the start on the screen.
+    Start,
+    /// When patterns play: `crate::cues::NEVER`, `EVENTS` or `ALL`.
+    Patterns(u8),
+    /// Open this page of the list of patterns, or close it.
+    List(Option<u8>),
+    /// Play a pattern, `Cue::code`.
+    Try(i32),
+}
+
+/// Requests from the camera's page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraCommand {
+    Photo,
+    Hold,
+    /// Large and slow pictures, or small and quick ones.
+    Detail,
+    /// A quarter turn.
+    Turn,
+    /// Index into the list of enlargements.
+    Zoom(u8),
+    ZoomBy(i32),
+    /// Another part of the picture, in thousandths of it.
+    Move(i16, i16),
+    Next,
+    Example(bool),
+}
+
+/// Requests from the calibration book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalBookCommand {
+    Choose(mv_deck::calbook::Item),
+    /// Use the typed name for the next calibrations.
+    Instrument,
+    /// An invented book, or the real one.
+    Example(bool),
+    Export,
+}
+
+/// Requests from the list of Wi-Fi networks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WifiCommand {
+    Band(mv_deck::wifi::Band),
+    /// Follow the network at this place in the list.
+    Choose(usize),
+    /// Made-up networks, or the real ones.
+    Example(bool),
+}
+
+/// Requests from the link test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkCommand {
+    Radio(mv_deck::protocol::radio::Radio),
+    /// Start counting anew, or stop.
+    Toggle,
+    /// Open Radio with the same radio, to change its settings.
+    Settings,
+    Save,
+}
+
+/// Requests from the I–V curve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurveCommand {
+    /// Move an end of the sweep by this many steps.
+    From(i32),
+    To(i32),
+    /// The next smaller or larger current limit.
+    Limit(i32),
+    Points(usize),
+    Load(mv_deck::sim::Load),
+    /// First press: ask for confirmation.
+    Arm,
+    Start,
+    Stop,
+    Keep,
+    Forget,
+    Save,
+}
+
+/// Requests from the radios' view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RadioCommand {
+    Tab(mv_deck::protocol::radio::Radio),
+    /// One of `radio_mode`.
+    Mode(i32),
+    /// This many steps up or down.
+    Tune(i32),
+    /// To a frequency in kHz.
+    TuneTo(i32),
+    /// The same, and listen there.
+    ListenAt(i32),
+    /// Next or previous modulation.
+    Preset(i32),
+    /// Show a packet in full, by its number.
+    Select(Option<u64>),
+    /// Open or close the panel for sending.
+    Panel,
+    /// Change the power by this many per cent.
+    Power(i32),
+    /// First press of the transmitter's switch.
+    Arm,
+    CancelArm,
+    Transmitter(bool),
+    /// The person wants to send outside the licence-free limits.
+    Confirm,
+    /// Open or close the number keys for the frequency, and their keys.
+    Type(bool),
+    Key(char),
+    Typed,
+    /// One packet with the typed message.
+    Send,
+    Clear,
+    Export,
+}
+
+/// Requests from the CAN listener.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanCommand {
+    Listen(bool),
+    /// Next or previous bit rate the controller offers.
+    Rate(i32),
+    /// Try the bit rates until frames arrive, or end the search.
+    Find,
+    Clear,
+    Export,
 }
 
 /// Requests from the serial terminal.
@@ -531,6 +893,15 @@ pub enum MeterCommand {
     Hold,
     Reset,
     Export,
+    /// Open or close the calibration panel.
+    Calibrate,
+    SaveZero,
+    /// ±1, ±2 or ±3: a tenth, hundredth or thousandth of the decade.
+    StepReference(i8),
+    SavePoint,
+    ClearPoints,
+    /// Switch the continuity tone on or off.
+    Sound,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -559,6 +930,12 @@ pub enum RfCommand {
     /// Move the frequency draft by this many steps.
     Nudge(i32),
     ApplyFrequency,
+    /// Open the number keys for the frequency, or close them.
+    Type(bool),
+    /// A digit, `.`, or `<` to erase one.
+    Key(char),
+    /// Take what was typed.
+    Typed,
     Level(i32),
     /// Move the stated attenuation to the next or previous value.
     Attenuation(i32),
@@ -603,8 +980,32 @@ pub enum Effect {
     Bench(BenchCommand),
     Meter(MeterCommand),
     Rf(RfCommand),
+    Curve(CurveCommand),
+    Link(LinkCommand),
+    Wifi(WifiCommand),
+    CalBook(CalBookCommand),
+    Update(UpdateCommand),
+    Lock(LockCommand),
+    Screen(ScreenCommand),
+    Camera(CameraCommand),
+    Lights(LightsCommand),
     Bluetooth(BluetoothCommand),
     Terminal(TerminalCommand),
+    Can(CanCommand),
+    Radio(RadioCommand),
+    Fm(FmCommand),
+    Gps(GpsCommand),
+    Tilt(TiltCommand),
+    OnAir(OnAirCommand),
+    Remote(RemoteCommand),
+    Tags(TagsCommand),
+    Surface(SurfaceCommand),
+    /// Give the deck's clock this time.
+    SetClock(crate::clock::Source),
+    Timeline(TimelineCommand),
+    Files(FilesCommand),
+    Jobs(JobsCommand),
+    Power(PowerCommand),
 }
 
 /// Requests from the DC supply, generator, spectrum and diagnostics views.
@@ -641,6 +1042,201 @@ pub enum DeviceCommand {
     CheckModules,
 }
 
+/// Requests from the jobs. Notes and settings go into the open job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobsCommand {
+    /// Ask for the name of a new job, then make and open it.
+    New,
+    Create,
+    Cancel,
+    Select(u16),
+    /// Move the selection.
+    Move(i32),
+    Open,
+    Close,
+    /// Take a note back into the field to change it.
+    Edit(u16),
+    SaveNote,
+    /// Note what the instruments show now.
+    Reading,
+    KeepSettings,
+    UseSettings,
+    /// The job's folder in the file manager.
+    ShowFiles,
+}
+
+/// Requests from the file manager. They are about the selected entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilesCommand {
+    /// The captures folder (0) or a memory stick.
+    Place(u8),
+    /// A row of the list was touched.
+    Touch(u16),
+    /// Move the selection.
+    Move(i32),
+    Up,
+    /// Go into the folder.
+    Open,
+    /// Play a session as the main link.
+    Play,
+    /// Load into Replay.
+    Replay,
+    /// Ask for a new name, then use it.
+    Rename,
+    SaveName,
+    /// Ask whether to delete, then do it.
+    Delete,
+    ConfirmDelete,
+    Cancel,
+    CopyTo(u8),
+    /// Stop the copy.
+    Stop,
+}
+
+/// Requests from the timeline. Times are µs on the main link's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimelineCommand {
+    /// To the next event or problem, or the one before.
+    Step {
+        forward: bool,
+        problems: bool,
+    },
+    /// Move the chosen moment by fiftieths of the window.
+    Move(i32),
+    /// Choose this moment, and the lane it was touched in.
+    Pick(i64, Option<mv_deck::timeline::Lane>),
+    /// Move the window.
+    Pan(i64),
+    /// Longer (+1) or shorter (−1).
+    Zoom(i32),
+    /// Draw another quantity.
+    Trace,
+    /// Follow the present, or stand still.
+    Follow,
+    Export,
+    /// Show or hide what is saved by itself.
+    Saving,
+    /// Which events are saved by themselves.
+    Watch(mv_deck::events::Watch),
+    /// Seconds saved before and after one.
+    Around(u8),
+}
+
+/// Requests from the GPS view. Nothing is ever sent to the receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpsCommand {
+    Toggle,
+    /// Move through the serial ports and the simulated line.
+    Port(i32),
+    /// Find the receiver's speed.
+    Find,
+    /// Write the way so far as a GPX file.
+    Save,
+    /// Forget the way so far.
+    Clear,
+}
+
+/// Requests from the thermometer's view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceCommand {
+    /// Keep the reading on show, or let it go.
+    Hold,
+    /// Forget the warmest and the coldest.
+    Reset,
+    /// Hundredths up or down.
+    Emissivity(i32),
+    /// The emissivity of most surfaces.
+    Usual,
+}
+
+/// Requests from the tags' view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagsCommand {
+    /// Start or stop both readers.
+    Toggle,
+    /// Show this entry, counted from the latest.
+    Select(u16),
+    Save,
+    Clear,
+}
+
+/// Requests from the remote control's view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteCommand {
+    /// The next or previous remote.
+    Pick(i32),
+    New,
+    Create,
+    Learn,
+    /// Another of the usual names.
+    Suggest(i32),
+    Save,
+    /// Forget what was heard and listen again.
+    Again,
+    Cancel,
+    /// The next key touched is removed.
+    Remove,
+    /// Send this key.
+    Press(u16),
+}
+
+/// Requests from the FM transmitter's view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnAirCommand {
+    /// kHz up or down.
+    Tune(i32),
+    /// Open or close the number keys.
+    Type(bool),
+    Key(char),
+    Typed,
+    /// Steps of the power.
+    Power(i32),
+    Volume(i32),
+    /// The microphone, or a song.
+    Microphone(bool),
+    PickSong,
+    /// Ask whether the transmitter is in its box.
+    Ask,
+    /// It is: transmit.
+    Confirm,
+    Cancel,
+    Stop,
+    /// Stop, or ask. Never starts by itself.
+    Toggle,
+}
+
+/// Requests from the tilt view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TiltCommand {
+    /// What is level from now on.
+    Level,
+    /// Measure from the present position, or from level again.
+    From,
+    /// Count the turn from here.
+    Zero,
+    /// Turn the picture by a quarter, for a module mounted another way.
+    Turn,
+}
+
+/// Requests from the FM radio view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FmCommand {
+    /// Listen or stop.
+    Toggle,
+    /// To this frequency, kHz.
+    Tune(i32),
+    /// By this many steps of 0.1 MHz.
+    Step(i32),
+    /// Search down (−1) or up (1).
+    Seek(i32),
+    /// Louder or quieter by this many steps.
+    Volume(i32),
+    /// Keep this station, or forget it.
+    Keep,
+    /// The RTL-SDR (true) or the simulated band.
+    Receiver(bool),
+}
+
 /// Requests from the Settings view. Text fields are read from the view's
 /// own draft state, so every command stays `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -665,6 +1261,8 @@ pub enum SettingsCommand {
     Language(crate::i18n::Lang),
     /// Turn the backdrop sweep and entrance animations on or off.
     Motion(bool),
+    /// The neon look.
+    Neon(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -705,6 +1303,8 @@ pub enum LiveCommand {
     TripProtection,
     TripCutoff,
     ToggleModule,
+    /// The simulated battery goes from normal to empty to charging.
+    Battery,
     /// Start the simulated controller without leaving the current view.
     SimulateHere,
 }
@@ -762,6 +1362,8 @@ pub enum LoadTarget {
     Compare,
     /// A session log to play back through every application.
     Session,
+    /// A song for the FM transmitter.
+    Song,
 }
 
 pub struct App {
@@ -774,6 +1376,8 @@ pub struct App {
     pub fullscreen: bool,
     pub browser_open: bool,
     pub help_open: bool,
+    /// A touch explains a control instead of pressing it.
+    pub explaining: bool,
     /// Where the next file chosen in the picker goes.
     pub browser_target: LoadTarget,
     /// The second capture for Compare, if one is loaded.
@@ -801,6 +1405,7 @@ impl App {
             fullscreen: false,
             browser_open: false,
             help_open: false,
+            explaining: false,
             browser_target: LoadTarget::Main,
             compare: None,
             loading: None,
@@ -862,6 +1467,7 @@ impl App {
         }
         match action {
             Action::Home => {
+                self.explaining = false;
                 self.help_open = false;
                 self.browser_open = false;
                 self.go_home();
@@ -876,14 +1482,88 @@ impl App {
             Action::Bench(c) => return Effect::Bench(c),
             Action::Meter(c) => return Effect::Meter(c),
             Action::Rf(c) => return Effect::Rf(c),
+            Action::Curve(c) => return Effect::Curve(c),
+            Action::Link(c) => return Effect::Link(c),
+            Action::Wifi(c) => return Effect::Wifi(c),
+            Action::CalBook(c) => return Effect::CalBook(c),
+            Action::Update(c) => return Effect::Update(c),
+            Action::Lock(c) => return Effect::Lock(c),
+            Action::Screen(c) => return Effect::Screen(c),
+            Action::Camera(c) => return Effect::Camera(c),
+            Action::Lights(c) => return Effect::Lights(c),
             Action::Bluetooth(c) => return Effect::Bluetooth(c),
             Action::Terminal(c) => return Effect::Terminal(c),
+            Action::Can(c) => return Effect::Can(c),
+            Action::Radio(c) => return Effect::Radio(c),
+            Action::Fm(c) => return Effect::Fm(c),
+            Action::Gps(c) => return Effect::Gps(c),
+            Action::Tilt(c) => return Effect::Tilt(c),
+            Action::OnAir(c) => return Effect::OnAir(c),
+            Action::Remote(c) => return Effect::Remote(c),
+            Action::Tags(c) => return Effect::Tags(c),
+            Action::Surface(c) => return Effect::Surface(c),
+            Action::SetClock(s) => return Effect::SetClock(s),
+            Action::Timeline(c) => return Effect::Timeline(c),
+            Action::Files(c) => return Effect::Files(c),
+            Action::Jobs(c) => return Effect::Jobs(c),
+            Action::Power(c) => return Effect::Power(c),
             // The pad and the dial move through the checklist.
             Action::Faster | Action::StepBack if self.view == View::Bench => {
                 return Effect::Bench(BenchCommand::Move(-1));
             }
             Action::Slower | Action::StepForward if self.view == View::Bench => {
                 return Effect::Bench(BenchCommand::Move(1));
+            }
+            // On the timeline the dial moves the chosen moment.
+            Action::Scrub(n) if self.view == View::Timeline => {
+                return Effect::Timeline(TimelineCommand::Move(n));
+            }
+            Action::TogglePlay if self.view == View::Timeline => {
+                return Effect::Timeline(TimelineCommand::Follow);
+            }
+            // In the file manager the dial moves through the list.
+            Action::Scrub(n) if self.view == View::Files => {
+                return Effect::Files(FilesCommand::Move(n));
+            }
+            Action::Scrub(n) if self.view == View::Jobs => {
+                return Effect::Jobs(JobsCommand::Move(n));
+            }
+            // On the FM radio the dial tunes and the push key switches it.
+            Action::Scrub(n) if self.view == View::Fm => {
+                return Effect::Fm(FmCommand::Step(n));
+            }
+            Action::StepBack if self.view == View::Fm => return Effect::Fm(FmCommand::Seek(-1)),
+            Action::StepForward if self.view == View::Fm => return Effect::Fm(FmCommand::Seek(1)),
+            Action::Faster if self.view == View::Fm => return Effect::Fm(FmCommand::Volume(1)),
+            Action::Slower if self.view == View::Fm => return Effect::Fm(FmCommand::Volume(-1)),
+            Action::TogglePlay if self.view == View::Fm => return Effect::Fm(FmCommand::Toggle),
+            Action::TogglePlay if self.view == View::Surface => {
+                return Effect::Surface(SurfaceCommand::Hold)
+            }
+            Action::TogglePlay if self.view == View::Tags => {
+                return Effect::Tags(TagsCommand::Toggle)
+            }
+            Action::TogglePlay if self.view == View::OnAir => {
+                return Effect::OnAir(OnAirCommand::Toggle)
+            }
+            Action::TogglePlay if self.view == View::LinkTest => {
+                return Effect::Link(LinkCommand::Toggle)
+            }
+            Action::TogglePlay if self.view == View::Tilt => {
+                return Effect::Tilt(TiltCommand::From)
+            }
+            Action::TogglePlay if self.view == View::Gps => return Effect::Gps(GpsCommand::Toggle),
+            Action::Scrub(n) if self.view == View::Lights => {
+                return Effect::Lights(LightsCommand::Step(n));
+            }
+            Action::Scrub(n) if self.view == View::Camera => {
+                return Effect::Camera(CameraCommand::ZoomBy(n));
+            }
+            Action::TogglePlay if self.view == View::Camera => {
+                return Effect::Camera(CameraCommand::Hold);
+            }
+            Action::Scrub(n) if self.view == View::Screen => {
+                return Effect::Screen(ScreenCommand::Step(n));
             }
             // On the RF bench the dial moves only the draft frequency.
             Action::Scrub(n) if self.view == View::Rf => {
@@ -1002,6 +1682,10 @@ impl App {
                 self.browser_target = LoadTarget::Compare;
                 self.browser_open = true;
             }
+            Action::OpenSong => {
+                self.browser_target = LoadTarget::Song;
+                self.browser_open = true;
+            }
             Action::OpenSession => {
                 self.browser_target = LoadTarget::Session;
                 self.browser_open = true;
@@ -1026,8 +1710,11 @@ impl App {
                 return Effect::SetFullscreen(self.fullscreen);
             }
             Action::ToggleHelp => self.help_open = !self.help_open,
+            Action::Explain => self.explaining = !self.explaining,
             Action::Back => {
-                if self.help_open {
+                if self.explaining {
+                    self.explaining = false;
+                } else if self.help_open {
                     self.help_open = false;
                 } else if self.browser_open {
                     self.browser_open = false;
@@ -1461,7 +2148,7 @@ mod tests {
         app.apply(Action::StepForward);
         app.apply(Action::Slower);
         assert_eq!(app.tile, 1 + TILE_COLUMNS);
-        app.apply(Action::Scrub(20));
+        app.apply(Action::Scrub(TILES.len() as i32));
         assert_eq!(app.tile, TILES.len() - 1);
         app.apply(Action::Faster);
         assert_eq!(app.tile, TILES.len() - 1 - TILE_COLUMNS);

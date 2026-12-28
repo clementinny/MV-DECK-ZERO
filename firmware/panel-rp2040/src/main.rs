@@ -1,9 +1,23 @@
 //! MV-DECK ZERO panel controller, RP2040-Zero (U14), hardware revision P03.
 //!
-//! One composite USB device with three interfaces:
+//! One composite USB device:
 //! - HID keyboard: five-way pad, ESC, FN (F13) and encoder push (F14);
 //! - HID mouse: joystick pointer, left and right buttons, encoder wheel;
-//! - CDC ACM: status in wire format version 1 (HELLO, HEARTBEAT, LOG, ACK).
+//! - CDC ACM: status in wire format version 1 (HELLO, HEARTBEAT, LOG, ACK);
+//! - four more CDC ACM ports: RS232, RS485, GPS and the tag reader.
+//!
+//! With the build feature `speaker` it is also a sound card with a speaker
+//! and a microphone, and the status link carries the continuity tone of the
+//! multimeter (subsystem 11).
+//!
+//! On request it restarts into the loader in the ROM, for a new program.
+//!
+//! It draws the running lights round the deck's edge (subsystem 18): a show of
+//! its own after the deck is switched on, then what the computer asks for,
+//! and dark when that falls silent.
+//!
+//! It also hears infrared remote controls and sends their signals (subsystem
+//! 14).
 //!
 //! No input event is ever sent on CDC (protocol P-04). If the MCP23017
 //! stops answering, every key and button is released at once. A watchdog
@@ -14,17 +28,28 @@
 #![no_std]
 #![no_main]
 
+mod infrared;
+mod ports;
+#[cfg(feature = "speaker")]
+mod speaker;
+mod strip;
+
 use core::cell::Cell;
 
 use embassy_executor::Spawner;
-use embassy_futures::join::{join, join4};
+use embassy_futures::join::{join, join3, join4, join5};
 use embassy_futures::select::select;
 use embassy_rp::adc::{self, Adc, Channel as AdcChannel};
 use embassy_rp::bind_interrupts;
 use embassy_rp::clocks::RoscRng;
-use embassy_rp::gpio::{Input, Pull};
+use embassy_rp::dma;
+use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::i2c::{self, I2c};
-use embassy_rp::peripherals::{I2C1, USB};
+use embassy_rp::peripherals::{DMA_CH0, I2C1, PIO0, PIO1, UART0, UART1, USB};
+use embassy_rp::pio::{self, Pio};
+use embassy_rp::pio_programs::uart::{PioUartRx, PioUartRxProgram};
+use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
+use embassy_rp::uart;
 use embassy_rp::usb::{self, Driver};
 use embassy_rp::watchdog::Watchdog;
 use embassy_time::{with_timeout, Duration, Instant, Ticker, Timer};
@@ -32,8 +57,12 @@ use embassy_usb::class::cdc_acm::{self, CdcAcmClass};
 use embassy_usb::class::hid::{self, HidBootProtocol, HidSubclass, HidWriter};
 use embassy_usb::Builder;
 use mv_deck_panel_logic as logic;
+use mv_deck_panel_logic::lights::Lights;
+use mv_deck_panel_logic::serial::Faults;
+use mv_deck_panel_logic::sound::{Answer, Answers, Speaker};
 use mv_deck_protocol::{
-    capability, command, heartbeat, level, status, Deframer, Device, Frame, Message, MAX_WIRE,
+    capability, command, heartbeat, level, panel_usb, state_flag, status, subsystem, Deframer,
+    Device, Frame, Message, MAX_WIRE,
 };
 use panic_halt as _;
 
@@ -41,12 +70,18 @@ bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
     I2C1_IRQ => i2c::InterruptHandler<I2C1>;
     ADC_IRQ_FIFO => adc::InterruptHandler;
+    UART0_IRQ => uart::BufferedInterruptHandler<UART0>;
+    UART1_IRQ => uart::BufferedInterruptHandler<UART1>;
+    PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
+    PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
+    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>;
 });
 
-/// pid.codes test identifiers. Replace before any device leaves the bench.
-const USB_VID: u16 = 0x1209;
-const USB_PID: u16 = 0x0001;
-const FIRMWARE: [u8; 3] = [0, 1, 0];
+/// The version in `Cargo.toml`.
+const FIRMWARE: [u8; 3] = mv_deck_protocol::update::version(env!("CARGO_PKG_VERSION"));
+/// Tells the computer what a program file is, see `PANEL_MARK` in
+/// `protocol/src/update.rs`.
+static MARK: &str = concat!("mv-deck-panel firmware ", env!("CARGO_PKG_VERSION"), "\0");
 const HW_REV: u8 = 3;
 
 /// MCP23017 with A0..A2 tied low (assumed; confirm on the board).
@@ -54,6 +89,9 @@ const MCP_ADDR: u8 = 0x20;
 const MCP_IODIRA: u8 = 0x00;
 const MCP_GPPUA: u8 = 0x0C;
 const MCP_GPIOA: u8 = 0x12;
+const MCP_OLATB: u8 = 0x15;
+/// GPB3 opens the 5 V of the running lights (LED_EN). All others are keys.
+const LED_EN: u8 = 1 << 3;
 
 /// Switch poll period (design target 5 ms) and pointer report period.
 const POLL: Duration = Duration::from_millis(5);
@@ -65,26 +103,50 @@ const INVERT_Y: bool = false;
 /// Longest wait for the host to take a HID report before moving on.
 const REPORT_TIMEOUT: Duration = Duration::from_millis(20);
 
+const CAPABILITIES: u32 = capability::HID_INPUT
+    | capability::STATUS
+    | capability::INFRARED
+    | capability::LOADER
+    | capability::LIGHTS
+    | if cfg!(feature = "speaker") {
+        capability::SOUND
+    } else {
+        0
+    };
+
 /// State shared between the concurrent futures of the single executor.
 struct Shared {
     wheel: Cell<i32>,
     expander_ok: Cell<bool>,
     expander_lost_log: Cell<bool>,
-    pending_ack: Cell<Option<(u16, u8)>>,
+    answers: Cell<Answers>,
+    speaker: Cell<Speaker>,
+    infrared: infrared::Shared,
+    lights: Cell<Lights>,
+    /// The strip wants its 5 V.
+    light_power: Cell<bool>,
+    /// When the computer was last heard, µs.
+    heard: Cell<u64>,
     hello_requested: Cell<bool>,
+    /// The computer wants to replace this program.
+    leave: Cell<bool>,
     seq: Cell<u16>,
     dropped: Cell<u32>,
 }
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
+    // Used here, so that the linker keeps it.
+    core::hint::black_box(MARK);
     let p = embassy_rp::init(Default::default());
     let mut watchdog = Watchdog::new(p.WATCHDOG);
+    // Restarted while the deck runs, the lights begin dark.
+    let switched_on = watchdog.reset_reason().is_none();
     watchdog.start(Duration::from_millis(1_000));
     let boot_id = RoscRng.next_u32();
 
     // USB composite: keyboard, mouse, CDC. IADs let Linux bind CDC correctly.
-    let mut config = embassy_usb::Config::new(USB_VID, USB_PID);
+    let mut config = embassy_usb::Config::new(panel_usb::VID, panel_usb::PID);
     config.manufacturer = Some("MV-DECK ZERO");
     config.product = Some("Panel controller");
     config.max_power = 100;
@@ -98,7 +160,8 @@ async fn main(_spawner: Spawner) {
     let mut kb_state = hid::State::new();
     let mut mouse_state = hid::State::new();
     let mut cdc_state = cdc_acm::State::new();
-    let mut config_descriptor = [0; 256];
+    let mut port_states = [(); 4].map(|()| cdc_acm::State::new());
+    let mut config_descriptor = [0; 640];
     let mut bos_descriptor = [0; 256];
     let mut control_buf = [0; 64];
     let mut builder = Builder::new(
@@ -134,7 +197,47 @@ async fn main(_spawner: Spawner) {
         },
     );
     let cdc = CdcAcmClass::new(&mut builder, &mut cdc_state, 64);
+    // The order gives the interface numbers in `panel_usb`.
+    let [st_rs232, st_rs485, st_gps, st_rfid] = &mut port_states;
+    let usb_rs232 = CdcAcmClass::new(&mut builder, st_rs232, 64);
+    let usb_rs485 = CdcAcmClass::new(&mut builder, st_rs485, 64);
+    let usb_gps = CdcAcmClass::new(&mut builder, st_gps, 64);
+    let usb_rfid = CdcAcmClass::new(&mut builder, st_rfid, 64);
+    #[cfg(feature = "speaker")]
+    let card = mv_deck_panel_logic::usb_audio::SoundCard::new(&mut builder);
     let mut usb = builder.build();
+
+    // Serial ports (P04): RS232 on GP0/GP1, RS485 on GP4/GP5 with its driver
+    // on GP6, GPS on GP14 and the tag reader on GP15.
+    let faults = [Cell::new(Faults::default()), Cell::new(Faults::default())];
+    let Pio {
+        mut common,
+        sm0,
+        sm1,
+        sm2,
+        sm3,
+        ..
+    } = Pio::new(p.PIO1, Irqs);
+    let program = PioUartRxProgram::new(&mut common);
+    let gps = PioUartRx::new(9_600, &mut common, sm0, p.PIN_14, &program);
+    let rfid = PioUartRx::new(9_600, &mut common, sm1, p.PIN_15, &program);
+    let ir_receiver = infrared::Receiver::new(&mut common, sm2, p.PIN_7);
+    let ir_led = infrared::Led::new(&mut common, sm3, p.PIN_29);
+    let driver = Output::new(p.PIN_6, Level::Low);
+    let serial = join4(
+        ports::uart_port(p.UART0, p.PIN_0, p.PIN_1, Irqs, None, usb_rs232, &faults[0]),
+        ports::uart_port(
+            p.UART1,
+            p.PIN_4,
+            p.PIN_5,
+            Irqs,
+            Some(driver),
+            usb_rs485,
+            &faults[1],
+        ),
+        ports::listen_port(gps, usb_gps),
+        ports::listen_port(rfid, usb_rfid),
+    );
 
     // Panel inputs (P03): expander on GP2/GP3, encoder on GP12/GP13,
     // joystick on GP26/GP27 with its push on GP28.
@@ -154,8 +257,18 @@ async fn main(_spawner: Spawner) {
         wheel: Cell::new(0),
         expander_ok: Cell::new(false),
         expander_lost_log: Cell::new(false),
-        pending_ack: Cell::new(None),
+        answers: Cell::new(Answers::default()),
+        speaker: Cell::new(Speaker::default()),
+        infrared: infrared::Shared::default(),
+        lights: Cell::new(if switched_on {
+            Lights::switched_on(Instant::now().as_micros())
+        } else {
+            Lights::default()
+        }),
+        light_power: Cell::new(false),
+        heard: Cell::new(0),
         hello_requested: Cell::new(true),
+        leave: Cell::new(false),
         seq: Cell::new(0),
         dropped: Cell::new(0),
     };
@@ -187,6 +300,7 @@ async fn main(_spawner: Spawner) {
         let mut last_keys = [0u8; 8];
         let mut last_buttons = 0u8;
         let mut push_history = 0u8;
+        let mut led_en = false;
         let mut tick = 0u32;
         let mut ticker = Ticker::every(POLL);
         loop {
@@ -196,15 +310,25 @@ async fn main(_spawner: Spawner) {
 
             if !s.expander_ok.get() {
                 // Inputs with pull-ups; GPA7 (touchpad reset) stays an input.
-                let ok = bus
-                    .write_async(MCP_ADDR, [MCP_IODIRA, 0xFF, 0xFF])
-                    .await
-                    .is_ok()
+                // The level of LED_EN before the pin drives it.
+                led_en = false;
+                let ok = bus.write_async(MCP_ADDR, [MCP_OLATB, 0x00]).await.is_ok()
+                    && bus
+                        .write_async(MCP_ADDR, [MCP_IODIRA, 0xFF, !LED_EN])
+                        .await
+                        .is_ok()
                     && bus
                         .write_async(MCP_ADDR, [MCP_GPPUA, 0xFF, 0x07])
                         .await
                         .is_ok();
                 s.expander_ok.set(ok);
+            }
+            let want = s.light_power.get();
+            if s.expander_ok.get() && want != led_en {
+                let level = if want { LED_EN } else { 0 };
+                if bus.write_async(MCP_ADDR, [MCP_OLATB, level]).await.is_ok() {
+                    led_en = want;
+                }
             }
             let mut ports = [0xFFu8; 2];
             let pressed = if s.expander_ok.get() {
@@ -280,7 +404,7 @@ async fn main(_spawner: Spawner) {
             firmware: FIRMWARE,
             boot_id,
             tick_hz: 1_000_000,
-            capabilities: capability::HID_INPUT | capability::STATUS,
+            capabilities: CAPABILITIES,
         };
         let writer = async {
             let mut out = [0u8; MAX_WIRE];
@@ -290,18 +414,12 @@ async fn main(_spawner: Spawner) {
                 tx.wait_connection().await;
                 ticker.next().await;
                 n = n.wrapping_add(1);
-                let mut queue: [Option<Message<'_>>; 4] = [None; 4];
+                let mut queue: [Option<Message<'_>>; 3] = [None; 3];
                 if s.hello_requested.replace(false) || n.is_multiple_of(100) {
                     queue[0] = Some(hello);
                 }
-                if let Some((correlation, st)) = s.pending_ack.take() {
-                    queue[1] = Some(Message::Ack {
-                        correlation,
-                        status: st,
-                    });
-                }
                 if s.expander_lost_log.replace(false) {
-                    queue[2] = Some(Message::Log {
+                    queue[1] = Some(Message::Log {
                         level: level::WARNING,
                         text: b"MCP23017 not responding; keys released",
                     });
@@ -312,15 +430,73 @@ async fn main(_spawner: Spawner) {
                     } else {
                         heartbeat::DEGRADED
                     };
-                    queue[3] = Some(Message::Heartbeat {
+                    queue[2] = Some(Message::Heartbeat {
                         flags,
                         dropped: s.dropped.get(),
                     });
                 }
-                for m in queue.into_iter().flatten() {
+                let mut lights = s.lights.get();
+                if lights.tick(Instant::now().as_micros(), s.heard.get()) {
+                    let mut a = s.answers.get();
+                    a.push(lights.gone());
+                    s.answers.set(a);
+                }
+                s.lights.set(lights);
+                let answers = s.answers.take();
+                let answers = answers.iter().map(|a| match a {
+                    Answer::Ack {
+                        correlation,
+                        status,
+                    } => Message::Ack {
+                        correlation,
+                        status,
+                    },
+                    Answer::State(subsystem, field, value, writable) => Message::State {
+                        subsystem,
+                        field,
+                        flags: if writable { state_flag::WRITABLE } else { 0 },
+                        value,
+                    },
+                });
+                for m in queue.into_iter().flatten().chain(answers) {
                     let len = send(m, &mut out);
                     if write_frame(&mut tx, &out[..len]).await.is_err() {
                         s.dropped.set(s.dropped.get().wrapping_add(1));
+                    }
+                }
+                if s.leave.get() {
+                    // The answer has left. The ROM's loader appears as a
+                    // drive; no program can damage it. USB goes away, so
+                    // the computer releases every key.
+                    Timer::after_millis(50).await;
+                    embassy_rp::rom_data::reset_to_usb_boot(0, 0);
+                }
+                // What the infrared receiver heard, three parts at a time.
+                for _ in 0..3 {
+                    let mut part = [0; 118];
+                    let Some(part) = s.infrared.next_part(&mut part) else {
+                        break;
+                    };
+                    let len = send(Message::Infrared { part }, &mut out);
+                    if write_frame(&mut tx, &out[..len]).await.is_err() {
+                        s.dropped.set(s.dropped.get().wrapping_add(1));
+                    }
+                }
+                // Line errors, at most one note per port every five seconds.
+                if n.is_multiple_of(100) {
+                    for (port, cell) in ["RS232", "RS485"].into_iter().zip(&faults) {
+                        let f = cell.take();
+                        if f.any() {
+                            let mut text = [0; 96];
+                            let note = Message::Log {
+                                level: level::WARNING,
+                                text: f.note(port, &mut text),
+                            };
+                            let len = send(note, &mut out);
+                            if write_frame(&mut tx, &out[..len]).await.is_err() {
+                                s.dropped.set(s.dropped.get().wrapping_add(1));
+                            }
+                        }
                     }
                 }
             }
@@ -334,33 +510,94 @@ async fn main(_spawner: Spawner) {
                     continue;
                 };
                 deframer.push(&buf[..n], |r| {
-                    if let Ok(Frame {
-                        message:
-                            Message::Request {
-                                correlation,
-                                command: c,
-                                ..
-                            },
-                        ..
-                    }) = r
+                    let Ok(frame) = r else { return };
+                    let mut speaker = s.speaker.get();
+                    speaker.heard(Instant::now().as_micros());
+                    s.heard.set(Instant::now().as_micros());
+                    if let Message::Request {
+                        correlation,
+                        command: c,
+                        args,
+                    } = frame.message
                     {
+                        let mut report = false;
+                        let mut answers = s.answers.get();
                         let st = match c {
+                            command::SEND_INFRARED => s.infrared.part(args),
+                            command::SET | command::GET_STATE
+                                if args.first() == Some(&subsystem::INFRARED) =>
+                            {
+                                s.infrared.request(c, args, &mut answers)
+                            }
+                            command::SET | command::GET_STATE
+                                if args.first() == Some(&subsystem::LIGHTS) =>
+                            {
+                                let mut lights = s.lights.get();
+                                let st = lights.request(c, args, &mut answers);
+                                s.lights.set(lights);
+                                st
+                            }
                             command::PING => status::OK,
+                            command::ENTER_LOADER => {
+                                if args == mv_deck_protocol::update::LOADER_KEY {
+                                    s.leave.set(true);
+                                    status::OK
+                                } else {
+                                    status::INVALID
+                                }
+                            }
                             command::GET_HELLO => {
                                 s.hello_requested.set(true);
                                 status::OK
                             }
+                            command::SET | command::GET_STATE if cfg!(feature = "speaker") => {
+                                let (st, r) = speaker.request(c, args);
+                                report = r;
+                                st
+                            }
                             _ => status::UNSUPPORTED,
                         };
-                        s.pending_ack.set(Some((correlation, st)));
+                        if report {
+                            answers.push(Answer::tone(speaker.on()));
+                        }
+                        answers.push(Answer::Ack {
+                            correlation,
+                            status: st,
+                        });
+                        s.answers.set(answers);
                     }
+                    s.speaker.set(speaker);
                 });
             }
         };
         join(writer, reader).await;
     };
 
-    join4(usb.run(), encoder, inputs, status_link).await;
+    let mut pio0 = Pio::new(p.PIO0, Irqs);
+    let bits = PioWs2812Program::new(&mut pio0.common);
+    let strip = PioWs2812::new(&mut pio0.common, pio0.sm1, p.DMA_CH0, Irqs, p.PIN_17, &bits);
+    #[cfg(feature = "speaker")]
+    let sound = {
+        speaker::start(
+            p.CORE1,
+            &mut pio0.common,
+            pio0.sm0,
+            p.PIN_8,
+            p.PIN_9,
+            p.PIN_10,
+            p.PIN_11,
+        );
+        speaker::serve(card, s)
+    };
+    #[cfg(not(feature = "speaker"))]
+    let sound = core::future::pending::<()>();
+    let remote = join(ir_receiver.run(s), ir_led.run(s));
+    join3(
+        join5(usb.run(), encoder, inputs, status_link, serial),
+        sound,
+        join(remote, strip::run(strip, s)),
+    )
+    .await;
 }
 
 /// Write one encoded frame as 64-byte packets, ending with a short packet.

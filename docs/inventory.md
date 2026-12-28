@@ -7,10 +7,10 @@ The one list of what the project does and will do. [Architecture, milestones and
 | Status | Features | Meaning |
 | --- | ---: | --- |
 | HARDWARE VALIDATED | 0 | Measured on the real board, with a saved bench report in `docs/bench/`. |
-| IMPLEMENTED | 43 | Written for real use and tested off the board. Where a bench check is named, it has not run on the real part yet. |
-| SIMULATED | 5 | Works in the app, but only the simulator can feed it today. |
-| PLANNED | 41 | Agreed, not built. |
-| OPTIONAL | 7 | Only if the final hardware includes it. Not built. |
+| IMPLEMENTED | 95 | Written for real use and tested off the board. Where a bench check is named, it has not run on the real part yet. |
+| SIMULATED | 4 | Works in the app, but only the simulator can feed it today. |
+| PLANNED | 2 | Agreed, not built. |
+| OPTIONAL | 5 | Only if the final hardware includes it. Not built. |
 
 ## Platform
 
@@ -20,8 +20,10 @@ The one list of what the project does and will do. [Architecture, milestones and
 | PLT-DOCTOR | Computer checks: system, GPU, ports, groups, touch, temperature | IMPLEMENTED | M9 |  |  | [hostcheck.rs](../rust/hostcheck.rs) |  |
 | PLT-UART6 | UART6 link between the NanoPi and the ESP32 | IMPLEMENTED | M4 |  | B6, B7 | [live.rs](../desktop/src/live.rs) | Tested through a pseudo-terminal |
 | PLT-DISPLAY | 1024 × 600 interface by touch, pad, dial and keyboard | IMPLEMENTED | M10 | HW-02 |  | [mod.rs](../desktop/src/ui/mod.rs) | Panel brightness and daylight legibility unknown |
-| PLT-BACKLIGHT | Screen brightness and sleep | PLANNED | M23 | HW-23 |  |  | HDMI alone gives no brightness control |
-| PLT-CAMERA | Camera preview from the ESP32-S3-CAM over USB video | OPTIONAL | later |  |  |  | Moved to a later revision; frees one hub port |
+| PLT-BACKLIGHT | Screen brightness and sleep | IMPLEMENTED | M23 | HW-23 | B38 | [screen.rs](../desktop/src/screen.rs), [screen.rs](../desktop/src/ui/screen.rs), [screen.rs](../firmware/drivers/src/screen.rs) | Whether the ordered screen takes its brightness over HDMI is not known |
+| PLT-CAMERA | Camera: live picture, enlarged, held or saved as a photo | IMPLEMENTED | M23 |  | B40 | [camera.rs](../desktop/src/camera.rs), [camera.rs](../desktop/src/ui/camera.rs) | Works with any USB camera on Linux |
+| PLT-CAMFW | Program for the ESP32-S3-CAM that makes it a USB camera | IMPLEMENTED | M23 |  | B42 | [main.rs](../firmware/camera-esp32s3/src/main.rs), [sensor.rs](../firmware/camera-logic/src/sensor.rs) | On the second small hub without any pins |
+| PLT-LIGHTS | Running lights round the edge | IMPLEMENTED | M23 |  | B41 | [lights.rs](../protocol/src/lights.rs), [strip.rs](../firmware/panel-rp2040/src/strip.rs), [lights.rs](../desktop/src/lights.rs) | Drawn on MVZ-MAIN; the strip is ordered |
 
 ## DC supply
 
@@ -31,24 +33,25 @@ The one list of what the project does and will do. [Architecture, milestones and
 | PSU-METER | Measured output voltage, current and power with graphs | IMPLEMENTED | M18 |  | B14 | [ina226.rs](../firmware/drivers/src/ina226.rs), [main.rs](../firmware/sensor-esp32/src/main.rs), [supply.rs](../desktop/src/ui/supply.rs) | Read only when an INA226 identifies itself at 0x41 on channel 1 |
 | PSU-OFF | Output off at boot, on only after two confirmations | IMPLEMENTED | M13 |  | B13 | [outputs.rs](../firmware/drivers/src/outputs.rs) |  |
 | PSU-LINK | Output off after 1 s without the host, latched | IMPLEMENTED | M13 |  |  | [outputs.rs](../firmware/drivers/src/outputs.rs) | Firmware only: does not cover a hung ESP32 |
-| PSU-CUTOFF | Independent hardware watchdog and physical disconnect | SIMULATED | M18 | HW-12, HW-13 |  | [sim.rs](../rust/sim.rs), [outputs.rs](../firmware/drivers/src/outputs.rs), [supply.rs](../desktop/src/ui/supply.rs) | Latch rule and display done; the circuit is not drawn |
+| PSU-CUTOFF | Independent hardware watchdog and physical disconnect | SIMULATED | M18 | HW-12, HW-13 |  | [sim.rs](../rust/sim.rs), [cutoff.rs](../firmware/drivers/src/cutoff.rs), [outputs.rs](../firmware/drivers/src/outputs.rs), [supply.rs](../desktop/src/ui/supply.rs) | Drawn in MVZ-PSU A3 and firmware written; neither has run |
 | PSU-FAULT | Converter faults detected, latched and shown | IMPLEMENTED | M13 |  | B13 | [outputs.rs](../firmware/drivers/src/outputs.rs) | Also compares the measured output with the setting |
-| PSU-FAULTLOG | Fault history kept on disk with the readings around each fault | PLANNED | M16 |  |  |  |  |
-| PSU-SWEEP | Voltage sweep with an I–V curve of the load | PLANNED | M18 | HW-11 |  |  | Idea: needs only the supply and its meter |
+| PSU-FAULTLOG | Fault history kept on disk with the readings around each fault | IMPLEMENTED | M16 |  |  | [events.rs](../rust/events.rs), [events.rs](../desktop/src/events.rs) | One file per trip; tried with simulated sources only |
+| PSU-SWEEP | Voltage sweep with an I–V curve of the load | IMPLEMENTED | M18 | HW-11 | B33 | [curve.rs](../rust/curve.rs), [curve.rs](../desktop/src/curve.rs), [curve.rs](../desktop/src/ui/curve.rs) | Ends at the measured current; the converter's own limit is only good to about 40 mA |
 
 ## Multimeter
 
 | ID | Feature | Status | Milestone | Waits for | Bench check | Where | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | DMM-APP | Multimeter application, protocol and simulator | SIMULATED | M17 |  |  | [meter.rs](../desktop/src/ui/meter.rs), [meter.rs](../rust/meter.rs), [sim.rs](../rust/sim.rs) | Every function on made-up readings |
-| DMM-DCV | DC voltage | PLANNED | M17 | HW-14, HW-16 |  |  |  |
-| DMM-ACV | AC voltage, 6 V RMS, 50 and 60 Hz sine | PLANNED | M17 | HW-14 |  | [ads1115.rs](../firmware/drivers/src/ads1115.rs) | RMS calculation tested off the board |
-| DMM-DCI | DC current | PLANNED | M17 | HW-14, HW-16 |  |  | R100 shunt: less than 0.82 A |
-| DMM-RES | Resistance | PLANNED | M17 | HW-14 |  |  |  |
-| DMM-CONT | Continuity with sound | PLANNED | M17 | HW-14 |  |  | The app shows contact; the tone will use the panel amplifier (M19) |
-| DMM-DIODE | Diode test | PLANNED | M17 | HW-14 |  |  |  |
-| DMM-CAP | Capacitance | PLANNED | M17 | HW-14 |  |  |  |
+| DMM-DCV | DC voltage | IMPLEMENTED | M17 |  | B19 | [dmm.rs](../firmware/drivers/src/dmm.rs), [meter.rs](../desktop/src/ui/meter.rs) | ±12 V; open leads read about 1.5 V, which the app says |
+| DMM-ACV | AC voltage, 6 V RMS, 50 and 60 Hz sine | IMPLEMENTED | M17 |  | B19 | [dmm.rs](../firmware/drivers/src/dmm.rs), [meter.rs](../desktop/src/ui/meter.rs) | RMS over 200 ms; tested against a model of the board |
+| DMM-DCI | DC current | IMPLEMENTED | M17 |  | B19 | [dmm.rs](../firmware/drivers/src/dmm.rs), [meter.rs](../desktop/src/ui/meter.rs) | R100 shunt: less than 0.82 A |
+| DMM-RES | Resistance | IMPLEMENTED | M17 |  | B19 | [dmm.rs](../firmware/drivers/src/dmm.rs), [meter.rs](../desktop/src/ui/meter.rs) | Four ranges to 1 MΩ; the last may prove unusable |
+| DMM-CONT | Continuity with sound | IMPLEMENTED | M17 |  | B19, B23 | [dmm.rs](../firmware/drivers/src/dmm.rs), [contact.rs](../desktop/src/ui/contact.rs), [sound.rs](../desktop/src/sound.rs), [speaker.rs](../firmware/panel-rp2040/src/speaker.rs) | Sound on the computer; on the deck's speaker with build feature speaker |
+| DMM-DIODE | Diode test | IMPLEMENTED | M17 |  | B19 | [dmm.rs](../firmware/drivers/src/dmm.rs), [meter.rs](../desktop/src/ui/meter.rs) | Up to 2.5 V at about 1 mA into a short |
+| DMM-CAP | Capacitance | IMPLEMENTED | M17 |  | B19 | [dmm.rs](../firmware/drivers/src/dmm.rs), [meter.rs](../desktop/src/ui/meter.rs) | 100 nF to 1000 µF, by the charging curve |
 | DMM-STAT | Minimum, maximum, average, hold and CSV export | IMPLEMENTED | M17 |  |  | [meter.rs](../rust/meter.rs), [meter.rs](../desktop/src/ui/meter.rs) | Works on whatever readings arrive |
+| DMM-CAL | Calibration per range against a trusted meter, with dates | IMPLEMENTED | M17 |  | B19 | [meter_cal.rs](../rust/meter_cal.rs), [meter_cal.rs](../desktop/src/ui/meter_cal.rs) | The points are kept; the instrument used is not. No real meter calibrated yet |
 
 ## Generator
 
@@ -56,14 +59,14 @@ The one list of what the project does and will do. [Architecture, milestones and
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | GEN-WAVE | Sine, triangle and square with frequency and phase | IMPLEMENTED | M13 | HW-07 | B12 | [ad9833.rs](../firmware/drivers/src/ad9833.rs), [generator.rs](../desktop/src/ui/generator.rs) | Clock of the module assumed 25 MHz |
 | GEN-LEVEL | Amplitude and offset control | OPTIONAL | later | HW-17 |  |  | Only if the final output stage allows it |
-| DMM-PWR | Power from voltage and current | PLANNED | M17 | HW-14, HW-16 |  |  |  |
-| DMM-ISO | Galvanic isolation with an ISO1640 and an isolated supply | PLANNED | M17 | HW-15 |  |  | Decided; insulation still to be designed and tested |
+| DMM-PWR | Power from voltage and current | IMPLEMENTED | M17 |  | B19 | [dmm.rs](../firmware/drivers/src/dmm.rs), [meter.rs](../desktop/src/ui/meter.rs) | Voltage and current measured one after the other |
+| DMM-ISO | Galvanic isolation with an ISO1640 and an isolated supply | PLANNED | M17 | HW-15 |  |  | Drawn in MVZ-DMM A2; not built or tested |
 
 ## RF bench
 
 | ID | Feature | Status | Milestone | Waits for | Bench check | Where | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RFB-GEN | RF signal generator, 35 to 4400 MHz | SIMULATED | M24 | HW-30 |  | [rf.rs](../desktop/src/ui/rf.rs), [adf4351.rs](../firmware/drivers/src/adf4351.rs) | ADF4351 driver tested off the board; no firmware uses it until it is wired |
+| RFB-GEN | RF signal generator, 35 to 4400 MHz | IMPLEMENTED | M24 | HW-30 | B22 | [rf.rs](../desktop/src/ui/rf.rs), [rf.rs](../firmware/drivers/src/rf.rs), [adf4351.rs](../firmware/drivers/src/adf4351.rs) | Build feature rf-generator; output locked without rf-output-unlocked. Cables only, a plain carrier |
 | RFB-GUARD | Output off by default, cable confirmed, level at the receiver limited | IMPLEMENTED | M24 | HW-31 |  | [rf.rs](../rust/rf.rs), [rfbench.rs](../desktop/src/rfbench.rs) | Relies on the attenuation the person states |
 | RFB-SWEEP | Stepped sweep between generator and receiver | SIMULATED | M24 | HW-30, HW-31 |  | [rf.rs](../rust/rf.rs), [rfbench.rs](../desktop/src/rfbench.rs) | Real path written for the RTL-SDR; never run |
 | RFB-PART | Component tester: loss, bandwidth and response against a cable | SIMULATED | M24 | HW-30, HW-31 |  | [rf.rs](../rust/rf.rs), [rf.rs](../desktop/src/ui/rf.rs) | Scalar and relative; not a network analyser |
@@ -75,27 +78,30 @@ The one list of what the project does and will do. [Architecture, milestones and
 | ID | Feature | Status | Milestone | Waits for | Bench check | Where | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | RF-SDR | Spectrum and waterfall from an RTL-SDR receiver | IMPLEMENTED | M11 | HW-10 |  | [lib.rs](../sdr/src/lib.rs), [sdr.rs](../desktop/src/sdr.rs) | Never run with a receiver; receive only |
-| RF-LORA | LoRa: activity, RSSI, SNR and link tests | PLANNED | M20 |  |  |  |  |
-| RF-CC1101 | CC1101: sub-GHz reception, RSSI and link tests | PLANNED | M20 |  |  |  |  |
-| RF-NRF24 | nRF24L01+: link between own devices | PLANNED | M20 |  |  |  | Interrupt line not drawn; polling |
-| RF-TXGUARD | Transmitters off by default, with region limits and a visible transmit light | PLANNED | M20 |  |  |  | Idea: comes before any transmit code |
-| RF-WIFI | Wi-Fi networks, channels and signal strength | PLANNED | M22 |  |  |  | Linux side |
+| RF-FM | FM radio through the RTL-SDR: search, kept stations, sound | IMPLEMENTED | M20 | HW-10 |  | [fm.rs](../rust/fm.rs), [fm.rs](../desktop/src/fm.rs), [fm.rs](../desktop/src/ui/fm.rs) | Never run with a receiver; receive only; mono |
+| RF-FMTX | FM transmitter for a shielded box: microphone or song, frequency, power | IMPLEMENTED | M20 |  | B26 | [onair.rs](../protocol/src/onair.rs), [si4713.rs](../firmware/drivers/src/si4713.rs), [onair.rs](../desktop/src/onair.rs), [onair.rs](../desktop/src/ui/onair.rs) | Module not bought. Firmware sends only when built with fm-transmit, and after a confirmation at every start |
+| RF-LORA | LoRa: activity, RSSI and SNR | IMPLEMENTED | M20 |  | B20 | [mod.rs](../firmware/drivers/src/radio/mod.rs), [radio.rs](../desktop/src/ui/radio.rs) | Listening only; 13 settings: SF7 to SF12 for private networks and LoRaWAN, and Meshtastic LongFast |
+| RF-CC1101 | CC1101: sub-GHz reception and RSSI | IMPLEMENTED | M20 |  | B20 | [mod.rs](../firmware/drivers/src/radio/mod.rs), [radio.rs](../desktop/src/ui/radio.rs) | Listening only; 2-GFSK packets with one sync word. The band of the module is not known yet |
+| RF-NRF24 | nRF24L01+: own nodes and busy channels | IMPLEMENTED | M20 |  | B20 | [mod.rs](../firmware/drivers/src/radio/mod.rs), [radio.rs](../desktop/src/ui/radio.rs) | Listening only; interrupt line not drawn, so it is polled |
+| RF-LINK | Link tests between two devices with LoRa, CC1101 or nRF24L01+ | IMPLEMENTED | M20 |  | B34 | [linktest.rs](../rust/linktest.rs), [linktest.rs](../desktop/src/linktest.rs), [linktest.rs](../desktop/src/ui/linktest.rs) | The deck counts; the other device has to send text that ends in a rising number |
+| RF-TXGUARD | Transmitters off by default, with a warning and confirmation outside the permitted band and power | IMPLEMENTED | M20 |  | B21 | [transmit.rs](../protocol/src/transmit.rs), [send.rs](../firmware/drivers/src/radio/send.rs), [radio.rs](../desktop/src/ui/radio.rs) | Build feature radio-transmit; 1 % power at the start. A transmit light on the case is not drawn |
+| RF-WIFI | Wi-Fi networks, channels and signal strength | IMPLEMENTED | M22 | HW-19 | B35 | [wifi.rs](../rust/wifi.rs), [wifi.rs](../desktop/src/wifi.rs), [wifi.rs](../desktop/src/ui/wifi.rs) | Through nmcli, read against its real output for invented networks; the module has not been tried |
 | RF-BT | Bluetooth adapter, search and device list | IMPLEMENTED | M22 |  |  | [bluetooth.rs](../desktop/src/bluetooth.rs), [bluetooth.rs](../desktop/src/ui/bluetooth.rs) | Through BlueZ; no real adapter tried |
-| RF-NFC | NFC tags with the PN532 | PLANNED | M21 |  |  |  | Interrupt and reset not drawn; polling |
-| RF-RFID | 125 kHz tags with the RDM6300 | PLANNED | M21 |  |  |  | Receive line only: reads, never writes |
-| RF-IR | Infrared receive and transmit for own equipment | PLANNED | M21 |  |  |  |  |
+| RF-NFC | NFC tags with the PN532: number and message | IMPLEMENTED | M21 |  | B30 | [pn532.rs](../firmware/drivers/src/pn532.rs), [nfc.rs](../protocol/src/nfc.rs), [tags.rs](../rust/tags.rs), [tags.rs](../desktop/src/tags.rs), [tags.rs](../desktop/src/ui/tags.rs) | Reads only; protected cards show their number. Interrupt and reset not drawn; polling |
+| RF-RFID | 125 kHz tags with the RDM6300 | IMPLEMENTED | M21 |  | B30 | [ports.rs](../firmware/panel-rp2040/src/ports.rs), [serial.rs](../firmware/panel-logic/src/serial.rs), [tags.rs](../rust/tags.rs), [tags.rs](../desktop/src/tags.rs) | Receive line only: reads, never writes |
+| RF-IR | Infrared remotes: learn keys and send them | IMPLEMENTED | M21 |  | B29 | [infrared.rs](../rust/infrared.rs), [remote.rs](../desktop/src/remote.rs), [remote.rs](../desktop/src/ui/remote.rs), [infrared.rs](../firmware/panel-logic/src/infrared.rs), [infrared.rs](../firmware/panel-rp2040/src/infrared.rs) | Files in the .ir form of the Flipper Zero. NEC, Samsung, Sony, RC5 and RC6 are recognised; anything else is kept as it was heard |
 
 ## Wired interfaces
 
 | ID | Feature | Status | Milestone | Waits for | Bench check | Where | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| IO-RS232 | RS232 port | PLANNED | M15 | HW-22 |  |  | TX and RX only, no flow control |
-| IO-RS485 | RS485 port with direction control | PLANNED | M15 | HW-22 |  |  |  |
-| IO-CAN | CAN bus, listen-only first | PLANNED | M15 | HW-22 |  |  |  |
+| IO-RS232 | RS232 port | IMPLEMENTED | M15 | HW-22 | B15 | [ports.rs](../firmware/panel-rp2040/src/ports.rs), [serial.rs](../firmware/panel-logic/src/serial.rs) | TX and RX only, no flow control |
+| IO-RS485 | RS485 port with direction control | IMPLEMENTED | M15 | HW-22 | B16 | [ports.rs](../firmware/panel-rp2040/src/ports.rs), [serial.rs](../firmware/panel-logic/src/serial.rs) | Receiver off while sending |
+| IO-CAN | CAN bus, listening only | IMPLEMENTED | M15 | HW-22 | B17 | [canbus.rs](../firmware/sensor-esp32/src/canbus.rs), [can.rs](../firmware/drivers/src/can.rs), [can.rs](../rust/can.rs), [can.rs](../desktop/src/ui/can.rs) | About 750 full frames a second at most; lost frames are counted |
 | IO-TERM | Serial terminal: text and hexadecimal, sending, CSV record | IMPLEMENTED | M15 |  |  | [terminal.rs](../rust/terminal.rs), [terminal.rs](../desktop/src/terminal.rs), [terminal.rs](../desktop/src/ui/terminal.rs) | For ports of the computer itself, such as USB serial adapters; tested through a pseudo-terminal |
 | IO-DECODE | Decoders: Modbus RTU and NMEA | IMPLEMENTED | M15 |  |  | [modbus.rs](../rust/modbus.rs), [nmea.rs](../rust/nmea.rs) | Checked against published example frames and sentences, not yet against a real device |
 | IO-AUTOBAUD | Baud rate found by listening | IMPLEMENTED | M15 |  |  | [terminal.rs](../desktop/src/terminal.rs), [terminal.rs](../rust/terminal.rs) | Ten common speeds; tried only on the simulated line |
-| IO-CANRATE | CAN bit rate found by listening | PLANNED | M15 | HW-22 |  |  | Idea |
+| IO-CANRATE | CAN bit rate found by listening | IMPLEMENTED | M15 | HW-22 | B17 | [can.rs](../rust/can.rs), [can.rs](../desktop/src/ui/can.rs) |  |
 
 ## Sensors
 
@@ -105,21 +111,23 @@ The one list of what the project does and will do. [Architecture, milestones and
 | SEN-TOF | Distance with the VL53L0X | IMPLEMENTED | M4 |  | B10 | [lib.rs](../firmware/vl53l0x/src/lib.rs) |  |
 | SEN-CLIMATE | Temperature and humidity with the TH06 | IMPLEMENTED | M13 | HW-09 | B11 | [th06.rs](../firmware/drivers/src/th06.rs) |  |
 | SEN-MUX | TCA9548A with one channel per transaction | IMPLEMENTED | M13 |  | B8 | [tca9548a.rs](../firmware/drivers/src/tca9548a.rs) |  |
-| SEN-IMU | Acceleration and rotation with the MPU6500 | PLANNED | M19 |  |  |  |  |
-| SEN-RTC | Time from the DS3231 when there is no network | PLANNED | M19 |  |  |  |  |
-| SEN-GPS | Position and speed from the MAX-M10S | PLANNED | M19 |  |  |  | Only the GPS transmit line is drawn |
-| SEN-AUDIO | Speaker and microphone | PLANNED | M19 |  |  |  |  |
-| SEN-HAPTIC | Haptic feedback with the DRV2605L | OPTIONAL | M19 | HW-27 |  |  |  |
+| SEN-IRTEMP | Surface temperature without contact with the MLX90614 | IMPLEMENTED | M19 |  | B31 | [mlx90614.rs](../firmware/drivers/src/mlx90614.rs), [surface.rs](../rust/surface.rs), [surface.rs](../desktop/src/surface.rs), [surface.rs](../desktop/src/ui/surface.rs) | Shares channel 7 with the distance sensor, which gives the size of the spot |
+| SEN-IMU | Tilt and rotation with the MPU6050 or MPU6500 | IMPLEMENTED | M19 |  | B25 | [mpu.rs](../firmware/drivers/src/mpu.rs), [motion.rs](../rust/motion.rs), [tilt.rs](../desktop/src/ui/tilt.rs) | A spirit level in degrees with a turn counter. Both chips are supported because the marking is not read yet. Accuracy is unmeasured |
+| SEN-RTC | Time from the DS3231 when there is no network | IMPLEMENTED | M19 |  | B27 | [ds3231.rs](../firmware/drivers/src/ds3231.rs), [clock.rs](../rust/clock.rs), [clock.rs](../desktop/src/clock.rs), [mv-deck-clock.service](../desktop/packaging/mv-deck-clock.service) | Given to Linux at every start of the deck. The NanoPi has a clock chip of its own (HYM8563) with a socket for a battery |
+| SEN-GPS | Position and time from the MAX-M10S | IMPLEMENTED | M19 |  | B24 | [ports.rs](../firmware/panel-rp2040/src/ports.rs), [serial.rs](../firmware/panel-logic/src/serial.rs), [gnss.rs](../rust/gnss.rs), [gps.rs](../desktop/src/gps.rs) | An application of its own, with satellites and a GPX file; also in Terminal as NMEA. Only the GPS transmit line is drawn. The port expects 9600 baud; check what the module sends |
+| SEN-AUDIO | Speaker and microphone as a USB sound card | IMPLEMENTED | M19 |  | B28 | [speaker.rs](../firmware/panel-rp2040/src/speaker.rs), [audio.rs](../firmware/panel-logic/src/audio.rs), [usb_audio.rs](../firmware/panel-logic/src/usb_audio.rs) | Build feature speaker. A tenth of full scale until the speaker's rating is known |
+| SEN-HAPTIC | Haptic feedback with the DRV2605L | IMPLEMENTED | M19 | HW-27 | B39 | [haptics.rs](../desktop/src/haptics.rs), [drv2605l.rs](../firmware/drivers/src/drv2605l.rs) | The motor's type is taken from its order and not measured |
 
 ## Battery and power
 
 | ID | Feature | Status | Milestone | Waits for | Bench check | Where | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| PWR-BATTERY | Battery voltage, current, charge and temperature | PLANNED | M23 | HW-18 |  |  | 2S2P pack chosen; no gauge decided |
-| PWR-CHARGE | USB-C charging and BMS state | PLANNED | M23 | HW-18 |  |  |  |
-| PWR-RUNTIME | Remaining time from measured consumption | PLANNED | M23 | HW-18 |  | [power.py](../tools/power.py) | Only a calculator with assumed values exists |
-| PWR-SAVE | Unused modules and radios switched off | PLANNED | M23 | HW-18 |  |  |  |
-| PWR-SAFE | Clean shutdown and DC output off on low battery | PLANNED | M23 | HW-18, HW-12 |  |  | Idea |
+| PWR-BATTERY | Battery voltage and current in the header | IMPLEMENTED | M23 | HW-18 | B18 | [bq25798.rs](../firmware/drivers/src/bq25798.rs), [battery.rs](../rust/battery.rs), [power.rs](../desktop/src/power.rs) | No percentage: the pack is not tested. Battery temperature only as the ranges of the charger |
+| PWR-CHARGE | USB-C charging: state and reason and time to full | IMPLEMENTED | M23 | HW-18 | B36 | [bq25798.rs](../firmware/drivers/src/bq25798.rs), [power.rs](../protocol/src/power.rs), [power.rs](../desktop/src/power.rs), [battery.rs](../desktop/src/ui/battery.rs) | The charger is only read. The temperature is known as ranges, not in degrees. The protection board inside the packs reports nothing |
+| PWR-RUNTIME | Remaining time from measured consumption | IMPLEMENTED | M23 | HW-18 | B32 | [battery.rs](../rust/battery.rs), [power.rs](../desktop/src/power.rs), [battery.rs](../desktop/src/ui/battery.rs) | A wide range, from an ordinary cell's voltage curve and 55 to 80 % of the printed energy. The packs have not been tested |
+| PWR-LIMIT | DC supply and processor held within what the battery can carry | IMPLEMENTED | M23 | HW-18 | B32 | [power.rs](../protocol/src/power.rs), [outputs.rs](../firmware/drivers/src/outputs.rs), [cpu.rs](../desktop/src/cpu.rs) | The limits belong to R24 = 7.5 kOhm; they change with it |
+| PWR-SAVE | Unused SDR receiver and radios switched off | IMPLEMENTED | M23 | HW-18 |  | [saver.rs](../desktop/src/saver.rs), [apps.rs](../desktop/src/ui/apps.rs) | The savings are estimates from the power budget. The screen's brightness is a separate item (HW-23) |
+| PWR-SAFE | Clean shutdown and outputs off on low battery | IMPLEMENTED | M23 | HW-18, HW-12 | B18 | [battery.rs](../rust/battery.rs), [power.rs](../desktop/src/power.rs), [power.rs](../firmware/drivers/src/power.rs), [mv-deck-poweroff](../desktop/packaging/mv-deck-poweroff) | Only while the app runs; voltages provisional until the pack is tested |
 
 ## Controls
 
@@ -152,13 +160,15 @@ The one list of what the project does and will do. [Architecture, milestones and
 | SW-SELFTEST | Automatic module check at start-up | IMPLEMENTED | M14 |  |  | [modules.rs](../firmware/drivers/src/modules.rs) | Reads only |
 | SW-ADDRESSES | I²C address map checked for clashes in CI | IMPLEMENTED | M14 |  |  | [addresses.csv](../docs/addresses.csv), [inventory.py](../tools/inventory.py) |  |
 | SW-INVENTORY | This inventory, checked in CI and read by the app | IMPLEMENTED | M14 |  |  | [inventory.csv](../docs/inventory.csv), [inventory.py](../tools/inventory.py) |  |
-| SW-TIMELINE | One timeline for power, radio, serial messages and position | PLANNED | M16 |  |  |  | The question the project started from |
-| SW-TRIGGER | Triggers: save the seconds around an event | PLANNED | M16 |  |  |  | Idea |
-| SW-FILES | File Manager: open, rename, copy and delete captures, with free space shown | PLANNED | M16 |  |  |  | A hub port is free for a memory stick without the camera |
-| SW-JOBS | Jobs: captures, notes and settings of one repair kept together | PLANNED | M16 |  |  |  | Idea |
-| SW-MAP | Signal strength along a walked route | PLANNED | M20 |  |  |  | Idea: works offline |
-| SW-CALBOOK | Calibration history with date and reference instrument | PLANNED | M17 |  |  |  | Idea |
-| SW-REFLASH | Controllers updated from the deck itself | PLANNED | later | HW-25 |  |  | Idea |
+| SW-EXPLAIN | An i on every control that says what it does and what a press will do | IMPLEMENTED | M16 |  |  | [explain.rs](../desktop/src/ui/explain.rs) | Texts in English and Romanian |
+| SW-TIMELINE | One timeline for power, radio, serial messages and position | IMPLEMENTED | M16 |  |  | [timeline.rs](../rust/timeline.rs), [timeline.rs](../desktop/src/ui/timeline.rs) | Tried with simulated sources only |
+| SW-TRIGGER | Triggers: save the seconds around an event | IMPLEMENTED | M16 |  |  | [events.rs](../rust/events.rs), [events.rs](../desktop/src/events.rs) | Tried with simulated sources only |
+| SW-FILES | File Manager: open, rename, copy and delete captures, with free space shown | IMPLEMENTED | M16 |  |  | [files.rs](../desktop/src/files.rs), [places.rs](../desktop/src/places.rs), [files.rs](../desktop/src/ui/files.rs) | A memory stick goes into the second small hub; none tried on the board yet |
+| SW-JOBS | Jobs: captures, notes and settings of one repair kept together | IMPLEMENTED | M16 |  |  | [jobs.rs](../desktop/src/jobs.rs), [jobs.rs](../desktop/src/ui/jobs.rs) | Tried with simulated instruments only |
+| SW-MAP | Signal strength along a walked route | IMPLEMENTED | M20 |  | B34 | [linktest.rs](../rust/linktest.rs), [linktest.rs](../desktop/src/ui/linktest.rs) | Works offline, without a map underneath |
+| SW-CALBOOK | Calibration history with date and reference instrument | IMPLEMENTED | M17 |  |  | [calbook.rs](../rust/calbook.rs), [calbook.rs](../desktop/src/calbook.rs), [calbook.rs](../desktop/src/ui/calbook.rs) | Multimeter and power monitor; the drift is the error found before each new correction |
+| SW-LOCK | Screen lock with a PIN | IMPLEMENTED | M9 |  |  | [lock.rs](../rust/lock.rs), [lock.rs](../desktop/src/lock.rs), [lock.rs](../desktop/src/ui/lock.rs), [security.md](../docs/security.md) | Keeps others from using the deck; no encryption |
+| SW-REFLASH | Controllers updated from the deck itself | IMPLEMENTED | later |  | B37 | [esp32_update_test.py](../tools/esp32_update_test.py) | The ESP32 goes back by itself when a program fails. Tried in an emulator only |
 
 ## Enclosure and look
 

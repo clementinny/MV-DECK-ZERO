@@ -13,6 +13,18 @@
 
 use core::fmt;
 
+pub mod can;
+pub mod clock;
+pub mod infrared;
+pub mod lights;
+pub mod nfc;
+pub mod onair;
+pub mod power;
+pub mod radio;
+pub mod tone;
+pub mod transmit;
+pub mod update;
+
 /// Wire version carried in every frame. Incompatible changes increment it.
 pub const VERSION: u8 = 1;
 /// Largest decoded body, header and CRC included.
@@ -26,6 +38,34 @@ pub const MAX_ENCODED: usize = MAX_BODY + MAX_BODY.div_ceil(254);
 /// Buffer size that always holds one encoded frame and its delimiter.
 pub const MAX_WIRE: usize = MAX_ENCODED + 1;
 
+/// The panel controller on USB: which interface is what. The first interface
+/// of each serial port is the one operating systems report for it.
+pub mod panel_usb {
+    /// pid.codes test identifiers. Replace before any device leaves the bench.
+    pub const VID: u16 = 0x1209;
+    pub const PID: u16 = 0x0001;
+    /// The controller link that carries this protocol.
+    pub const LINK: u8 = 2;
+    pub const RS232: u8 = 4;
+    pub const RS485: u8 = 6;
+    pub const GPS: u8 = 8;
+    pub const RFID: u8 = 10;
+    /// Interfaces in all: keyboard, mouse and five serial ports of two each.
+    pub const COUNT: u8 = 12;
+
+    /// The connector behind a serial port, or `None` for the controller link
+    /// and for anything that is not a serial port.
+    pub fn connector(interface: u8) -> Option<&'static str> {
+        match interface {
+            RS232 => Some("RS232"),
+            RS485 => Some("RS485"),
+            GPS => Some("GPS"),
+            RFID => Some("RFID"),
+            _ => None,
+        }
+    }
+}
+
 /// REQUEST command codes defined in wire version 1.
 pub mod command {
     pub const PING: u8 = 0x01;
@@ -37,6 +77,38 @@ pub mod command {
     /// Arguments: subsystem u8. The device sends one STATE frame for every
     /// field it supports in that subsystem, then the ACK.
     pub const GET_STATE: u8 = 0x11;
+    /// Arguments: subsystem u8 of a radio, then 1 to 60 bytes. Sends them as
+    /// one packet. Refused with UNSAFE unless that radio is ARMED, and with
+    /// BUSY while a packet is on the air or its time is used up. A PACKET
+    /// with the SENT flag follows when the radio has finished.
+    pub const TRANSMIT: u8 = 0x12;
+    /// Arguments: lengths in the whole signal u16, place of the first one in
+    /// this part u16, carrier in 0.1 kHz u16, then 1 to 54 lengths u16 in
+    /// 10 µs, marks and spaces in turn. Parts come in order. The infrared
+    /// LED sends the signal once it is complete, see [`super::infrared`].
+    pub const SEND_INFRARED: u8 = 0x13;
+    /// Arguments: length u32 and CRC-32 u32 of a new program for this
+    /// controller, see [`super::update`]. Length 0 gives an update up.
+    /// Refused with UNSAFE while an output is on or a radio is armed, and
+    /// with INVALID when it does not fit.
+    pub const UPDATE_BEGIN: u8 = 0x14;
+    /// Arguments: offset u32, then up to [`super::update::BLOCK`] bytes, in
+    /// order, each part but the last a multiple of 4. The ACK comes once
+    /// they are written; the host waits for it before the next part, and
+    /// may send a part again.
+    pub const UPDATE_DATA: u8 = 0x15;
+    /// No arguments. The controller reads the program back, compares its
+    /// CRC-32 and restarts with it. When it is wrong, a LOG says so, STATUS
+    /// goes back to IDLE and the running program stays in use.
+    pub const UPDATE_END: u8 = 0x16;
+    /// No arguments. Keeps a program that is on trial.
+    pub const UPDATE_CONFIRM: u8 = 0x17;
+    /// Arguments: [`super::update::LOADER_KEY`]. The RP2040 restarts into
+    /// its ROM loader and leaves this link.
+    pub const ENTER_LOADER: u8 = 0x18;
+    /// Arguments: effect u8 and strength u8, see [`super::haptic`]. Shakes
+    /// the deck once.
+    pub const VIBRATE: u8 = 0x19;
 }
 
 /// STATE subsystems. A device reports only the subsystems and fields it
@@ -55,6 +127,42 @@ pub mod subsystem {
     /// [`super::module`], values are packed by [`super::module::pack`], and
     /// writing 1 to [`super::module::CHECK`] checks them all again.
     pub const MODULES: u8 = 5;
+    /// CAN listener. Frames arrive as CAN messages, see [`super::can`].
+    pub const CAN: u8 = 6;
+    /// The battery and power board, MVZ-PWR.
+    pub const POWER: u8 = 7;
+    /// The three radios, listening only. Fields are in [`super::field::radio`].
+    pub const LORA: u8 = 8;
+    pub const CC1101: u8 = 9;
+    pub const NRF24: u8 = 10;
+    /// The panel's speaker. Fields are in [`super::field::sound`].
+    pub const SOUND: u8 = 11;
+    /// The FM transmitter. Fields are in [`super::field::fm`].
+    pub const FM_TRANSMITTER: u8 = 12;
+    /// The deck's clock. Fields are in [`super::field::clock`].
+    pub const CLOCK: u8 = 13;
+    /// Infrared receiver and LED. Fields are in [`super::field::infrared`].
+    pub const INFRARED: u8 = 14;
+    /// The reader for NFC tags. Fields are in [`super::field::nfc`].
+    pub const NFC: u8 = 15;
+    /// Replacing the controller's program. Fields are in
+    /// [`super::field::update`].
+    pub const UPDATE: u8 = 16;
+    /// The vibration motor. Fields are in [`super::field::haptic`].
+    pub const HAPTIC: u8 = 17;
+    /// The running lights. Fields are in [`super::field::lights`].
+    pub const LIGHTS: u8 = 18;
+}
+
+/// What [`command::VIBRATE`] takes. Every effect ends by itself.
+pub mod haptic {
+    /// A press was accepted.
+    pub const CLICK: u8 = 1;
+    /// Something needs attention: two short buzzes.
+    pub const WARNING: u8 = 2;
+    pub const LIGHT: u8 = 1;
+    pub const MEDIUM: u8 = 2;
+    pub const STRONG: u8 = 3;
 }
 
 /// STATE field numbers per subsystem. Fields 0x01 to 0x0F are settings and
@@ -81,6 +189,10 @@ pub mod field {
         pub const CURRENT_MIN: u8 = 0x13;
         pub const CURRENT_MAX: u8 = 0x14;
         pub const CURRENT_STEP: u8 = 0x15;
+        /// What the battery can carry for the output now, mW, −1 not known.
+        /// A setting that could take more is refused as unsafe while the
+        /// output is on, and so is switching it on.
+        pub const POWER_MAX: u8 = 0x16;
     }
     /// DC supply protection bits.
     pub mod protection {
@@ -142,12 +254,33 @@ pub mod field {
     pub mod meter {
         /// One of [`super::meter_function`].
         pub const FUNCTION: u8 = 0x01;
+        /// One of [`super::meter_status`].
+        pub const STATUS: u8 = 0x02;
+        /// Range resistor in use, 0 to 3, for resistance, continuity and
+        /// capacitance. Each has its own calibration. 0 in other functions.
+        pub const RANGE: u8 = 0x03;
         /// Range of the selected function, in the unit of its readings.
         /// Sent before FUNCTION when it changes. Both 0 when none is stated.
         pub const RANGE_MIN: u8 = 0x10;
         pub const RANGE_MAX: u8 = 0x11;
-        /// Bit n set when function n is offered.
+        /// What the function reads with nothing connected, in the unit of its
+        /// readings, when that looks like a measurement. 0 when it does not.
+        pub const OPEN_READS: u8 = 0x12;
+        /// Bit n set when function n is offered. 0 while the board is absent.
         pub const FUNCTIONS: u8 = 0x13;
+    }
+    /// What the multimeter is doing.
+    pub mod meter_status {
+        pub const READY: i32 = 0;
+        /// A slow measurement runs, such as a large capacitor.
+        pub const MEASURING: i32 = 1;
+        /// There is a voltage on the terminals, so the function that sends a
+        /// current out of them waits.
+        pub const VOLTAGE: i32 = 2;
+        /// The capacitor does not discharge.
+        pub const NOT_DISCHARGING: i32 = 3;
+        /// The board's own reference is wrong.
+        pub const FAULT: i32 = 4;
     }
     /// Multimeter function codes.
     pub mod meter_function {
@@ -161,6 +294,195 @@ pub mod field {
         pub const DIODE: i32 = 6;
         pub const CAPACITANCE: i32 = 7;
         pub const POWER: i32 = 8;
+    }
+    /// CAN listener fields. There is none for sending.
+    pub mod can {
+        /// 0 off, 1 listening. Off at boot.
+        pub const LISTEN: u8 = 0x01;
+        /// Code of the bit rate, an index into [`crate::can::BIT_RATES`].
+        /// Setting it starts the two counters again.
+        pub const BIT_RATE: u8 = 0x02;
+        /// Frames the controller received but could not pass on.
+        pub const LOST: u8 = 0x03;
+        /// Errors seen on the bus. They climb when the bit rate is wrong.
+        pub const ERRORS: u8 = 0x04;
+        /// Bit n set when bit rate code n is offered.
+        pub const BIT_RATES: u8 = 0x13;
+    }
+    pub mod sound {
+        /// 1 while the continuity tone sounds, else 0. It stops by itself
+        /// when the host has sent nothing for a second.
+        pub const TONE: u8 = 0x01;
+    }
+    /// Fields of each radio. There is none for sending.
+    pub mod radio {
+        /// One of [`super::radio_mode`]. Off at boot.
+        pub const MODE: u8 = 0x01;
+        /// Frequency, kHz.
+        pub const FREQUENCY: u8 = 0x02;
+        /// Modulation, an index into [`crate::radio::Radio::presets`].
+        pub const PRESET: u8 = 0x03;
+        /// 0 no answer, 1 it answers but not as this radio should, 2 ready.
+        pub const PRESENT: u8 = 0x04;
+        /// Packets the radio received but the controller could not pass on.
+        pub const LOST: u8 = 0x05;
+        /// May this radio send? 0 no, 1 inside the licence-free limits, 2
+        /// also outside them, which the person has confirmed. Changing
+        /// frequency, modulation or power turns 2 back into 1. Present only
+        /// in a controller built to send. Off at boot; one radio at a time.
+        pub const ARMED: u8 = 0x06;
+        /// Packets sent since boot.
+        pub const SENT: u8 = 0x07;
+        /// Time on the air still allowed now, ms.
+        pub const AIR_LEFT: u8 = 0x08;
+        /// Nominal power at the antenna in 0.01 dBm, or `i32::MIN` where
+        /// this frequency and modulation may not be sent.
+        pub const POWER: u8 = 0x09;
+        /// The power asked for, 1 to 100 % of the most the radio can do.
+        /// The chip's next lower step is used, see `POWER`.
+        pub const POWER_PERCENT: u8 = 0x0A;
+        /// How these settings stand to the licence-free limits, a code of
+        /// [`super::radio_rule`]. Read only.
+        pub const RULE: u8 = 0x0B;
+        pub const FREQUENCY_MIN: u8 = 0x10;
+        pub const FREQUENCY_MAX: u8 = 0x11;
+        pub const FREQUENCY_STEP: u8 = 0x12;
+        /// Bit n set when preset n is offered.
+        pub const PRESETS: u8 = 0x13;
+        /// Bit n set when mode n is offered. Only 0 while the radio is absent.
+        pub const MODES: u8 = 0x14;
+    }
+    /// How a frequency and power stand to the licence-free limits.
+    /// NFC tags. Reading goes off when no host frame arrives for 1 s.
+    pub mod nfc {
+        /// 1 while tags are looked for. Off at boot.
+        pub const READ: u8 = 0x01;
+        /// 1 while the module answers.
+        pub const PRESENT: u8 = 0x02;
+        /// The number of the tag on the reader, 0 for none.
+        pub const TAG: u8 = 0x03;
+    }
+    /// Infrared remote controls.
+    pub mod infrared {
+        /// 1 while signals are heard and passed on as INFRARED messages. Off
+        /// at boot.
+        pub const LISTEN: u8 = 0x01;
+        /// 1 while the LED sends.
+        pub const SENDING: u8 = 0x02;
+    }
+    /// The vibration motor's driver. Read only.
+    pub mod haptic {
+        /// 1 while it answers.
+        pub const PRESENT: u8 = 0x01;
+    }
+    /// The running lights. All writable.
+    pub mod lights {
+        /// One of [`crate::lights::effect`], 0 when dark.
+        pub const EFFECT: u8 = 0x01;
+        /// One of [`crate::lights::colour`].
+        pub const COLOUR: u8 = 0x02;
+        /// 1 to 100 %.
+        pub const BRIGHTNESS: u8 = 0x03;
+        /// 1 to 10.
+        pub const SPEED: u8 = 0x04;
+        /// A pattern over the effect, [`crate::lights::Cue::code`]. One that
+        /// plays once reads back as 0; one that stays reads back until 0 is
+        /// written or the host is silent for 3 s.
+        pub const CUE: u8 = 0x05;
+    }
+    /// Replacing the controller's program. All read only.
+    pub mod update {
+        /// One of [`crate::update::state`].
+        pub const STATUS: u8 = 0x01;
+        /// Bytes received so far.
+        pub const RECEIVED: u8 = 0x02;
+        /// Which of its places the running program is in, 0 or 1.
+        pub const PLACE: u8 = 0x03;
+        /// The largest program that fits, bytes. 0 when the controller's
+        /// flash was not laid out for updates.
+        pub const SPACE: u8 = 0x10;
+    }
+    /// The clock that runs on its own battery.
+    pub mod clock {
+        /// Seconds since the start of 2000, UTC. Sent when each second
+        /// begins, and on GET_STATE. A SET takes effect when it arrives, so
+        /// it is sent as the second begins.
+        pub const TIME: u8 = 0x01;
+        /// One of [`super::clock_status`].
+        pub const STATUS: u8 = 0x02;
+        /// Inside the clock's chip, m°C.
+        pub const TEMPERATURE: u8 = 0x03;
+    }
+    pub mod clock_status {
+        /// No clock answers.
+        pub const MISSING: i32 = 0;
+        pub const RUNS: i32 = 1;
+        /// It had stopped, or stands still: its time is worth nothing until
+        /// it is set.
+        pub const LOST: i32 = 2;
+    }
+    /// FM transmitter. Goes off when no host frame arrives for 1 s.
+    pub mod fm {
+        /// 1 from the start until it is confirmed to be off. Refused as
+        /// unsafe unless SHIELDED is 1.
+        pub const ON: u8 = 0x01;
+        /// kHz.
+        pub const FREQUENCY: u8 = 0x02;
+        /// 1 to 100 % of the greatest power, see [`crate::onair::level`].
+        pub const PERCENT: u8 = 0x03;
+        /// 1 while the module answers.
+        pub const PRESENT: u8 = 0x04;
+        /// The person has confirmed that the transmitter stands in a closed
+        /// shielded box. 0 again whenever it goes off.
+        pub const SHIELDED: u8 = 0x05;
+        /// The level for this percentage, dBµV.
+        pub const LEVEL: u8 = 0x06;
+        /// The sound at its input, dB below the most it takes; -128 unknown.
+        pub const AUDIO: u8 = 0x07;
+        /// 1 while that is too loud.
+        pub const TOO_LOUD: u8 = 0x08;
+        pub const FREQUENCY_MIN: u8 = 0x10;
+        pub const FREQUENCY_MAX: u8 = 0x11;
+        pub const FREQUENCY_STEP: u8 = 0x12;
+    }
+    pub mod radio_rule {
+        pub const PERMITTED: i32 = 0;
+        /// Outside every licence-free band.
+        pub const BAND: i32 = 1;
+        /// Stronger than the band allows.
+        pub const POWER: i32 = 2;
+        /// The deck never sends with these settings.
+        pub const NEVER: i32 = 3;
+    }
+    pub mod radio_mode {
+        pub const OFF: i32 = 0;
+        /// Packets at one frequency.
+        pub const LISTEN: i32 = 1;
+        /// Signal levels over the band around it.
+        pub const SCAN: i32 = 2;
+    }
+    /// Battery and power board. Its voltage and current arrive as SAMPLE
+    /// channels [`super::channel::BATTERY_VOLTAGE`] and
+    /// [`super::channel::BATTERY_CURRENT`].
+    pub mod power {
+        /// 1 while the board's battery meter and charger both answer.
+        pub const BOARD: u8 = 0x01;
+        /// 1 while a good charger is connected, −1 not known.
+        pub const EXTERNAL: u8 = 0x02;
+        /// Charge state of the BQ25798 (CHG_STAT), −1 not known.
+        pub const CHARGE: u8 = 0x03;
+        /// Seconds until the controller switches the whole deck off, 0 for
+        /// never. The deck's computer sets it as the last thing it does.
+        pub const OFF_IN: u8 = 0x04;
+        /// What the charger says about itself: bits of
+        /// [`crate::power::charger`], −1 not known.
+        pub const CHARGER: u8 = 0x05;
+        /// 1 while the deck's screen has power, 0 while it is switched off,
+        /// −1 when it cannot be switched. On after every start, and on again
+        /// after 3 s without a host frame. Needs no power board.
+        pub const SCREEN: u8 = 0x06;
+        pub const OFF_MIN: u8 = 0x10;
+        pub const OFF_MAX: u8 = 0x11;
     }
     /// Waveform codes.
     pub mod waveform {
@@ -196,6 +518,32 @@ pub mod capability {
     pub const MULTIMETER: u32 = 1 << 7;
     /// Checks its I²C modules (STATE subsystem 5).
     pub const MODULES: u32 = 1 << 8;
+    /// Listens on a CAN bus (STATE subsystem 6) and sends CAN messages.
+    pub const CAN: u32 = 1 << 9;
+    /// Looks for the battery and power board (STATE subsystem 7).
+    pub const POWER: u32 = 1 << 10;
+    /// Has the radio subsystems 8 to 10, which only listen.
+    pub const RADIO: u32 = 1 << 11;
+    /// Has a speaker (STATE subsystem 11).
+    pub const SOUND: u32 = 1 << 12;
+    /// Looks for the motion sensor and sends MOTION messages from it.
+    pub const MOTION: u32 = 1 << 13;
+    /// Has an FM transmitter (STATE subsystem 12).
+    pub const FM_TRANSMITTER: u32 = 1 << 14;
+    /// Looks for a clock that runs on battery (STATE subsystem 13).
+    pub const CLOCK: u32 = 1 << 15;
+    /// Hears and sends infrared signals (STATE subsystem 14).
+    pub const INFRARED: u32 = 1 << 16;
+    /// Reads NFC tags (STATE subsystem 15).
+    pub const NFC: u32 = 1 << 17;
+    /// Takes a new program over this link (STATE subsystem 16).
+    pub const UPDATE: u32 = 1 << 18;
+    /// Restarts into its ROM loader on request.
+    pub const LOADER: u32 = 1 << 19;
+    /// Can shake the deck (STATE subsystem 17).
+    pub const HAPTIC: u32 = 1 << 20;
+    /// Has running lights round its edge (STATE subsystem 18).
+    pub const LIGHTS: u32 = 1 << 21;
 }
 
 /// The I²C modules a controller can check. The same list serves the
@@ -253,7 +601,7 @@ pub mod module {
     pub const MUX: u8 = 1;
 
     use Place::{Channel, Isolated, Main};
-    pub const ALL: [Module; 16] = [
+    pub const ALL: [Module; 19] = [
         m(MUX, "TCA9548A multiplexer", Main, 0x70, true),
         m(2, "TPS55289 DC supply converter", Main, 0x75, false),
         m(3, "MCP23017 control lines", Main, 0x21, false),
@@ -270,6 +618,9 @@ pub mod module {
         m(14, "DRV2605L haptics", Channel(5), 0x5A, true),
         m(15, "PN532 NFC", Channel(6), 0x24, true),
         m(16, "VL53L0X distance", Channel(7), 0x29, true),
+        m(17, "MLX90614 infrared thermometer", Channel(7), 0x5A, false),
+        m(18, "BQ25798 battery charger", Channel(1), 0x6B, false),
+        m(19, "Si4713 FM transmitter", Channel(2), 0x63, false),
     ];
 
     /// Status in the low byte, then a 16-bit identity when one was read.
@@ -283,6 +634,30 @@ pub mod module {
             (value >> 24 & 1 == 1).then_some((value >> 8) as u16),
         )
     }
+}
+
+/// The multimeter board MVZ-DMM as designed. Nothing has been measured.
+pub mod meter {
+    use super::field::meter_function as mf;
+
+    /// Range of a function in the unit of its readings.
+    pub fn design_range(function: i32) -> Option<(i32, i32)> {
+        Some(match function {
+            mf::DC_VOLTAGE => (-12_000_000, 12_000_000),
+            mf::AC_VOLTAGE => (0, 6_000_000),
+            mf::DC_CURRENT => (-500_000, 500_000),
+            mf::RESISTANCE => (0, 1_000_000_000),
+            mf::CONTINUITY => (0, 1_000_000),
+            mf::DIODE => (0, 2_500_000),
+            mf::CAPACITANCE => (100_000, 1_000_000_000),
+            mf::POWER => (-6_000_000, 6_000_000),
+            _ => return None,
+        })
+    }
+
+    /// The input divider ends at half the reference, so open leads settle
+    /// there in the DC voltage function.
+    pub const OPEN_VOLTAGE_UV: i32 = 1_500_000;
 }
 
 /// SAMPLE channel numbers used by MV-DECK ZERO controllers. Receivers
@@ -301,6 +676,10 @@ pub mod channel {
     pub const TEMPERATURE: u8 = 4;
     /// Relative humidity, m%RH.
     pub const HUMIDITY: u8 = 5;
+    /// Battery voltage, µV. Sent only while the power board answers.
+    pub const BATTERY_VOLTAGE: u8 = 6;
+    /// Current out of the battery, µA; negative while it charges.
+    pub const BATTERY_CURRENT: u8 = 7;
     /// DC supply output voltage, µV.
     pub const DC_VOLTAGE: u8 = 8;
     /// DC supply output current, µA.
@@ -308,6 +687,11 @@ pub mod channel {
     /// Multimeter reading, in the unit of the selected function. Quality
     /// OutOfRange is an open circuit or an overload.
     pub const METER: u8 = 10;
+    /// What the infrared thermometer sees, m°C, for a perfectly black
+    /// surface. The host corrects it for the real one.
+    pub const SURFACE: u8 = 11;
+    /// The infrared thermometer's own temperature, m°C.
+    pub const SURFACE_SENSOR: u8 = 12;
 }
 
 /// HEARTBEAT flag bits.
@@ -471,6 +855,23 @@ impl Device {
     }
 }
 
+/// One reading of the motion sensor, in the axes printed on its module. At
+/// rest the acceleration is 1000 mg upwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Motion {
+    pub quality: Quality,
+    pub calibration: Calibration,
+    /// X, Y, Z in mg.
+    pub acceleration: [i16; 3],
+    /// About X, Y, Z in 1/50 °/s, right-handed.
+    pub rotation: [i16; 3],
+}
+
+impl Motion {
+    /// Units of [`Self::rotation`] in 1 °/s.
+    pub const PER_DEGREE: i32 = 50;
+}
+
 /// A message. Variable-length fields borrow from the frame buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message<'a> {
@@ -501,6 +902,35 @@ pub enum Message<'a> {
         link: u8,
         received: bool,
         node_seq: Option<u16>,
+    },
+    /// CAN frames in the order received, as [`can::Records`]. The time of
+    /// the message is when the controller sent it, not when they arrived.
+    Can {
+        records: &'a [u8],
+    },
+    /// A packet a radio heard, as [`radio::Packet`].
+    Packet {
+        packet: radio::Packet<'a>,
+    },
+    /// Signal levels a radio measured, as [`radio::Levels`].
+    Levels {
+        levels: radio::Levels<'a>,
+    },
+    /// All six axes of the motion sensor, read at the same moment.
+    Motion {
+        motion: Motion,
+    },
+    /// Part of an infrared signal that was heard.
+    Infrared {
+        part: infrared::Part<'a>,
+    },
+    /// An NFC tag was laid on the reader.
+    Tag {
+        tag: nfc::Tag<'a>,
+    },
+    /// Part of the memory of that tag.
+    TagMemory {
+        part: nfc::Memory<'a>,
     },
     Request {
         correlation: u16,
@@ -539,6 +969,13 @@ impl Message<'_> {
             Self::Sample { .. } => 0x10,
             Self::Report { .. } => 0x11,
             Self::State { .. } => 0x12,
+            Self::Can { .. } => 0x13,
+            Self::Packet { .. } => 0x14,
+            Self::Levels { .. } => 0x15,
+            Self::Motion { .. } => 0x16,
+            Self::Infrared { .. } => 0x17,
+            Self::Tag { .. } => 0x18,
+            Self::TagMemory { .. } => 0x19,
             Self::Request { .. } => 0x20,
             Self::Ack { .. } => 0x21,
             Self::Log { .. } => 0x30,
@@ -657,6 +1094,18 @@ impl<'a> Frame<'a> {
                 w.put(&[level])?;
                 w.put(text)?;
             }
+            Message::Can { records } => w.put(records)?,
+            Message::Packet { packet } => w.put(packet.write(&mut [0; MAX_PAYLOAD]))?,
+            Message::Levels { levels } => w.put(levels.write(&mut [0; MAX_PAYLOAD]))?,
+            Message::Motion { motion: m } => {
+                w.put(&[m.quality.to_u8(), m.calibration.to_u8()])?;
+                for v in m.acceleration.into_iter().chain(m.rotation) {
+                    w.put(&v.to_le_bytes())?;
+                }
+            }
+            Message::Infrared { part } => w.put(part.write(&mut [0; MAX_PAYLOAD]))?,
+            Message::Tag { tag } => w.put(tag.write(&mut [0; MAX_PAYLOAD]))?,
+            Message::TagMemory { part } => w.put(part.write(&mut [0; MAX_PAYLOAD]))?,
             Message::Unknown { payload, .. } => w.put(payload)?,
         }
         let len = w.len;
@@ -749,6 +1198,39 @@ fn parse(kind: u8, p: &[u8]) -> Result<Message<'_>, FrameError> {
                 value: u32_at(4) as i32,
             }
         }
+        0x13 => {
+            if !can::Records::well_formed(p) {
+                return Err(FrameError::Length { kind });
+            }
+            Message::Can { records: p }
+        }
+        0x14 => Message::Packet {
+            packet: radio::Packet::parse(p).ok_or(FrameError::Length { kind })?,
+        },
+        0x15 => Message::Levels {
+            levels: radio::Levels::parse(p).ok_or(FrameError::Length { kind })?,
+        },
+        0x16 => {
+            need(14)?;
+            let axes = |at: usize| [0, 2, 4].map(|k| u16_at(at + k) as i16);
+            Message::Motion {
+                motion: Motion {
+                    quality: Quality::from_u8(p[0]),
+                    calibration: Calibration::from_u8(p[1]),
+                    acceleration: axes(2),
+                    rotation: axes(8),
+                },
+            }
+        }
+        0x17 => Message::Infrared {
+            part: infrared::Part::parse(p).ok_or(FrameError::Length { kind })?,
+        },
+        0x18 => Message::Tag {
+            tag: nfc::Tag::parse(p).ok_or(FrameError::Length { kind })?,
+        },
+        0x19 => Message::TagMemory {
+            part: nfc::Memory::parse(p).ok_or(FrameError::Length { kind })?,
+        },
         0x20 => {
             if p.len() < 3 {
                 return Err(FrameError::Length { kind });
@@ -942,11 +1424,27 @@ pub mod golden {
         0x4c, 0x03, 0x19, 0xae, 0x00,
     ];
 
-    pub const ALL: [(Frame<'static>, &[u8]); 4] = [
+    /// 0x123 with two bytes, then a remote request for 29-bit 0x18DA10F1.
+    pub const CAN: Frame<'static> = Frame {
+        seq: 4,
+        ticks: 1_600_000,
+        message: Message::Can {
+            records: &[
+                0x23, 0x01, 0x00, 0x00, 0x02, 0xAB, 0x00, 0xF1, 0x10, 0xDA, 0xD8, 0x08,
+            ],
+        },
+    };
+    pub const CAN_WIRE: &[u8] = &[
+        0x04, 0x01, 0x13, 0x04, 0x01, 0x03, 0x6a, 0x18, 0x03, 0x23, 0x01, 0x01, 0x03, 0x02, 0xab,
+        0x08, 0xf1, 0x10, 0xda, 0xd8, 0x08, 0x6f, 0x02, 0x00,
+    ];
+
+    pub const ALL: [(Frame<'static>, &[u8]); 5] = [
         (HELLO, HELLO_WIRE),
         (SAMPLE, SAMPLE_WIRE),
         (REPORT, REPORT_WIRE),
         (STATE, STATE_WIRE),
+        (CAN, CAN_WIRE),
     ];
 }
 
@@ -1041,6 +1539,32 @@ mod tests {
         let bytes = wire(&f);
         let mut d = Deframer::new();
         d.push(&bytes, |r| assert_eq!(r, Ok(f)));
+    }
+
+    #[test]
+    fn motion_survives_the_wire() {
+        let motion = Motion {
+            quality: Quality::Valid,
+            calibration: Calibration::Uncalibrated,
+            acceleration: [-4000, 3, 1000],
+            rotation: [-25_013, 0, 25_012],
+        };
+        let f = Frame {
+            seq: 7,
+            ticks: 9,
+            message: Message::Motion { motion },
+        };
+        let mut wire = [0u8; MAX_WIRE];
+        let n = f.encode(&mut wire).unwrap();
+        let mut d = Deframer::new();
+        let mut seen = 0;
+        d.push(&wire[..n], |r| {
+            assert_eq!(r, Ok(f));
+            seen += 1;
+        });
+        assert_eq!(seen, 1);
+        // Another length is refused, not guessed.
+        assert!(parse(0x16, &[0; 13]).is_err());
     }
 
     #[test]

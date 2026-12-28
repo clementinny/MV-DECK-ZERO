@@ -1,6 +1,6 @@
 [package]
 name = "mv-deck-panel"
-version = "0.1.0"
+version = "0.8.0"
 edition = "2021"
 publish = false
 description = "MV-DECK ZERO panel controller firmware for the RP2040-Zero: USB HID input and CDC status"
@@ -11,6 +11,12 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[features]
+# The panel's sound: a USB sound card with the MAX98357A amplifier and the
+# INMP441 microphone, and the continuity tone. Off until the bench checks B23
+# and B28 have been passed.
+speaker = ["dep:cortex-m"]
+
 [dependencies]
 mv-deck-protocol = { path = "../../protocol" }
 mv-deck-panel-logic = { path = "../panel-logic" }
@@ -19,7 +25,11 @@ embassy-rp = { version = "0.10", features = ["rp2040", "time-driver", "critical-
 embassy-time = "0.5"
 embassy-usb = "0.6"
 embassy-futures = "0.1"
+smart-leds = "0.4"
+embedded-io-async = "0.7"
 cortex-m-rt = "0.7"
+cortex-m = { version = "0.7", optional = true }
+fixed = "1"
 panic-halt = "1"
 
 [profile.release]

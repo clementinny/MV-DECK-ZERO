@@ -43,13 +43,16 @@ pub fn button_text(ui: &mut Ui, text: &str, font: f32, tone: Tone, size: Vec2) -
         font -= 0.5;
     }
     let color = if enabled { color } else { FAINT };
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        strong(font),
-        color,
-    );
+    let below = text.lines().count().saturating_sub(1) as f32 / 2.0;
+    for (k, line) in text.lines().enumerate() {
+        ui.painter().text(
+            rect.center() + vec2(0.0, (k as f32 - below) * font * 1.25),
+            Align2::CENTER_CENTER,
+            line,
+            strong(font),
+            color,
+        );
+    }
     focus_ring(ui, &r);
     r
 }
@@ -63,7 +66,7 @@ fn paint_button(ui: &Ui, rect: Rect, r: &Response, tone: Tone) {
     let fill = match tone {
         Tone::Primary if !enabled => CARD_HI,
         Tone::Primary if down => MUTED,
-        Tone::Primary => TEXT,
+        Tone::Primary => ACCENT,
         _ if down => BORDER,
         Tone::Normal if hover => BORDER,
         Tone::Normal if !enabled => CARD_HI.gamma_multiply(0.5),
@@ -71,7 +74,20 @@ fn paint_button(ui: &Ui, rect: Rect, r: &Response, tone: Tone) {
         Tone::Quiet if hover => CARD_HI,
         Tone::Quiet => return,
     };
+    if fill == ACCENT {
+        glow(ui, rect);
+    }
     ui.painter().rect_filled(rect, 2, fill);
+}
+
+/// Light round something lit, in the neon look only.
+fn glow(ui: &Ui, r: Rect) {
+    if crate::neon::on(ui.ctx()) {
+        for (wide, part) in [(7.0, 0.05), (4.0, 0.09), (2.0, 0.14)] {
+            let color = ACCENT.gamma_multiply(part);
+            ui.painter().rect_filled(r.expand(wide), wide, color);
+        }
+    }
 }
 
 /// How many presses a key has made this frame: one for a click, and more
@@ -118,6 +134,10 @@ pub enum Icon {
     Gear,
     /// Nine squares: the launcher.
     Grid,
+    /// The letter i.
+    Info,
+    /// A padlock.
+    Lock,
 }
 
 fn paint_icon(ui: &Ui, icon: Icon, c: egui::Pos2, color: Color32) {
@@ -163,6 +183,28 @@ fn paint_icon(ui: &Ui, icon: Icon, c: egui::Pos2, color: Color32) {
                 p.line_segment([c + d * 6.0, c + d * 10.0], Stroke::new(3.2, color));
             }
             p.circle_stroke(c, 6.5, Stroke::new(3.0, color));
+        }
+        Icon::Info => {
+            p.circle_stroke(c, 10.0, Stroke::new(2.0, color));
+            let dot = Rect::from_center_size(c - vec2(0.0, 4.6), vec2(2.8, 2.8));
+            p.rect_filled(dot, 0, color);
+            let stem = Rect::from_center_size(c + vec2(0.0, 2.2), vec2(2.8, 7.2));
+            p.rect_filled(stem, 0, color);
+        }
+        Icon::Lock => {
+            let body = Rect::from_center_size(c + vec2(0.0, 4.0), vec2(16.0, 11.0));
+            p.rect_filled(body, 1, color);
+            let bow: Vec<_> = (0..=12)
+                .map(|k| {
+                    let a = std::f32::consts::PI * (1.0 + k as f32 / 12.0);
+                    c + vec2(5.0 * a.cos(), -4.0 + 5.0 * a.sin())
+                })
+                .collect();
+            let stroke = Stroke::new(2.2, color);
+            for end in [bow[0], bow[12]] {
+                p.line_segment([end, pos2(end.x, body.top())], stroke);
+            }
+            p.add(Shape::line(bow, stroke));
         }
         Icon::Grid => {
             for i in 0..3 {
@@ -239,11 +281,12 @@ pub fn toggle(ui: &mut Ui, text: &str, on: bool, size: Vec2) -> Response {
         ui.painter().rect_filled(rect, 2, CARD_HI);
     }
     if on {
-        ui.painter().rect_filled(
-            Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max),
-            0,
-            if enabled { TEXT } else { FAINT },
-        );
+        let mark = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max);
+        if enabled {
+            glow(ui, mark);
+        }
+        ui.painter()
+            .rect_filled(mark, 0, if enabled { ACCENT } else { FAINT });
     }
     let color = if on { TEXT } else { MUTED };
     ui.painter().text(
@@ -287,6 +330,60 @@ pub fn chip_width(ui: &Ui, text: &str) -> f32 {
         .size()
         .x
         + 18.0
+}
+
+/// What was pressed on [`keypad`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pad {
+    /// A digit, `.`, or `<` to erase one.
+    Key(char),
+    Cancel,
+    Take,
+}
+
+/// Number keys for a frequency in MHz, for a deck without a keyboard.
+pub fn keypad(ui: &mut Ui, a: Rect, typed: &str, message: Option<&str>) -> Option<Pad> {
+    let mut pressed = None;
+    let narrow = a.width() < 400.0;
+    super::plate::headline(
+        ui.painter(),
+        pos2(a.left(), a.top() + if narrow { 70.0 } else { 100.0 }),
+        if typed.is_empty() { "0" } else { typed },
+        "MHz",
+        if narrow { 44.0 } else { 72.0 },
+        if typed.is_empty() { FAINT } else { AMBER },
+    );
+    let mut top = a.top() + if narrow { 76.0 } else { 104.0 };
+    if let Some(m) = message {
+        paragraph(ui, pos2(a.left(), top), a.width(), m, 13.0, ORANGE);
+    }
+    top += if narrow { 58.0 } else { 22.0 };
+    let foot = a.bottom() - TOUCH;
+    let size = vec2((a.width() - 16.0) / 3.0, (foot - top - 32.0) / 4.0);
+    let mut put = |ui: &mut Ui, r: Rect, label: &str, tone: Tone, on: bool, what: Pad| {
+        let mut u = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        let b = u.add_enabled_ui(on, |u| button(u, label, tone, r.size()));
+        if b.inner.clicked() {
+            pressed = Some(what);
+        }
+    };
+    for (k, c) in "123456789.0<".chars().enumerate() {
+        let at = vec2(
+            (k % 3) as f32 * (size.x + 8.0),
+            (k / 3) as f32 * (size.y + 8.0),
+        );
+        let r = Rect::from_min_size(pos2(a.left(), top) + at, size);
+        let digit = c.to_string();
+        let label = if c == '<' { tr("Erase") } else { &digit };
+        put(ui, r, label, Tone::Normal, true, Pad::Key(c));
+    }
+    let half = vec2((a.width() - 8.0) / 2.0, TOUCH);
+    let r = Rect::from_min_size(pos2(a.left(), foot), half);
+    put(ui, r, tr("Cancel"), Tone::Normal, true, Pad::Cancel);
+    let r = Rect::from_min_size(pos2(a.right() - half.x, foot), half);
+    let ready = !typed.is_empty();
+    put(ui, r, tr("Take it"), Tone::Primary, ready, Pad::Take);
+    pressed
 }
 
 /// A status chip: tinted, or for an active alarm a solid cinnabar block.
@@ -377,6 +474,12 @@ pub fn announce(ui: &mut Ui, rect: Rect, id: &str, text: &str) {
     let r = ui.interact(rect, ui.scope_id().with(id), Sense::hover());
     let text = text.to_owned();
     r.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Label, true, text.clone()));
+}
+
+/// A name for a text field, for screen readers and the explanations.
+pub fn name(r: &Response, text: &str) {
+    r.ctx
+        .accesskit_node_builder(r.id, |n| n.set_label(text.to_owned()));
 }
 
 /// Capture time for prose: milliseconds below 100 s, else trimmed seconds.

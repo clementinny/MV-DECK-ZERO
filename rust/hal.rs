@@ -20,9 +20,10 @@
 //! into the NanoPi. [`SpectrumSource`] is its interface; only the synthetic
 //! source [`SyntheticSpectrum`] exists so far.
 use crate::link::Event;
+use crate::protocol::radio::{Levels, Packet, Radio};
 use crate::protocol::{
-    capability, command, field, module, state_flag, status, subsystem, Calibration, Frame, Message,
-    Quality, Unit,
+    can, capability, channel, command, field, module, state_flag, status, subsystem, Calibration,
+    Frame, Message, Quality, Unit,
 };
 use crate::sim::{Faults, SimDevice};
 use std::collections::{BTreeMap, VecDeque};
@@ -38,9 +39,22 @@ pub enum Origin {
     Recorded,
 }
 
+impl Origin {
+    /// As written in files.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Simulated => "simulated",
+            Self::Hardware => "hardware",
+            Self::Recorded => "recorded",
+        }
+    }
+}
+
 /// Fault injection, accepted only by simulated transports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimControl {
+    /// Go on from a normal battery to an empty one, to a charger, and back.
+    Battery,
     Reboot,
     Faults(Faults),
     /// Plug (true) or unplug (false) the simulated cable.
@@ -51,6 +65,11 @@ pub enum SimControl {
     TripCutoff,
     /// Unplug the simulated distance sensor, or plug it back in.
     ToggleModule,
+    /// What hangs on the simulated DC supply.
+    Load(crate::sim::Load),
+    /// A made-up node that sends numbered packets while it is carried away
+    /// and back.
+    Walk(bool),
 }
 
 /// A byte link to one controller.
@@ -80,8 +99,12 @@ pub struct SimTransport {
 
 impl SimTransport {
     pub fn new(seed: u64) -> Self {
+        let mut dev = SimDevice::new(seed);
+        // A clock that is a little wrong, so that there is something to set.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        dev.set_clock(now.map_or(0, |d| d.as_micros() as i64) + 7_000_000);
         Self {
-            dev: SimDevice::new(seed),
+            dev,
             boot: Instant::now(),
             offset_us: 0,
             cable: true,
@@ -102,6 +125,9 @@ impl Transport for SimTransport {
             let now = self.boot.elapsed().as_micros() as u64 - self.offset_us;
             let mut bytes = Vec::new();
             self.dev.advance(now, &mut bytes);
+            if self.dev.take_restart() {
+                self.simulate(SimControl::Reboot);
+            }
             // An unplugged cable loses whatever the device sends.
             if self.cable {
                 self.out = bytes;
@@ -138,6 +164,9 @@ impl Transport for SimTransport {
             SimControl::TripProtection => self.dev.trip_protection(),
             SimControl::TripCutoff => self.dev.trip_cutoff(),
             SimControl::ToggleModule => self.dev.toggle_module(),
+            SimControl::Battery => self.dev.next_battery(),
+            SimControl::Load(l) => self.dev.load = l,
+            SimControl::Walk(on) => self.dev.walk = on,
         }
         true
     }
@@ -349,6 +378,18 @@ pub enum SetError {
     NotOffered,
     /// A recorded session takes no commands.
     Recording,
+    /// The radio is not switched to transmitting.
+    NotArmed,
+    /// Outside the licence-free limits, and the person has not confirmed it.
+    NotConfirmed,
+    /// The frequency or modulation may not be sent.
+    NotAllowed,
+    /// An empty packet, or one that is too long.
+    Length,
+    /// Too little is left of the permitted time on the air.
+    Airtime,
+    /// The battery cannot carry this output beside the rest of the deck.
+    TooMuchPower,
 }
 
 impl std::fmt::Display for SetError {
@@ -361,14 +402,25 @@ impl std::fmt::Display for SetError {
             Self::NotAligned { step } => write!(f, "not a multiple of the reported step {step}"),
             Self::NotOffered => write!(f, "not offered by the controller"),
             Self::Recording => write!(f, "a recorded session takes no commands"),
+            Self::NotArmed => write!(f, "the transmitter is off"),
+            Self::NotConfirmed => write!(f, "it needs your confirmation"),
+            Self::NotAllowed => write!(f, "the deck never sends with this frequency or setting"),
+            Self::Length => write!(f, "the message is empty or too long"),
+            Self::Airtime => write!(f, "the permitted time on the air is used up, wait a little"),
+            Self::TooMuchPower => write!(f, "more power than the battery can carry now"),
         }
     }
 }
 
 /// Fields that need a reported range before a SET, and where the range is.
 fn range_fields(sub: u8, f: u8) -> Option<(u8, u8, Option<u8>)> {
-    use field::{dc, generator as g, rf};
+    use field::{dc, fm, generator as g, radio, rf};
     match (sub, f) {
+        (_, radio::FREQUENCY) if Radio::from_subsystem(sub).is_some() => Some((
+            radio::FREQUENCY_MIN,
+            radio::FREQUENCY_MAX,
+            Some(radio::FREQUENCY_STEP),
+        )),
         (subsystem::DC_SUPPLY, dc::VOLTAGE_SET) => {
             Some((dc::VOLTAGE_MIN, dc::VOLTAGE_MAX, Some(dc::VOLTAGE_STEP)))
         }
@@ -378,10 +430,18 @@ fn range_fields(sub: u8, f: u8) -> Option<(u8, u8, Option<u8>)> {
         (subsystem::GENERATOR, g::FREQUENCY) => {
             Some((g::FREQUENCY_MIN, g::FREQUENCY_MAX, Some(g::FREQUENCY_STEP)))
         }
+        (subsystem::POWER, field::power::OFF_IN) => {
+            Some((field::power::OFF_MIN, field::power::OFF_MAX, None))
+        }
         (subsystem::RF_GENERATOR, rf::FREQUENCY) => Some((
             rf::FREQUENCY_MIN,
             rf::FREQUENCY_MAX,
             Some(rf::FREQUENCY_STEP),
+        )),
+        (subsystem::FM_TRANSMITTER, fm::FREQUENCY) => Some((
+            fm::FREQUENCY_MIN,
+            fm::FREQUENCY_MAX,
+            Some(fm::FREQUENCY_STEP),
         )),
         _ => None,
     }
@@ -390,8 +450,11 @@ fn range_fields(sub: u8, f: u8) -> Option<(u8, u8, Option<u8>)> {
 /// Fields that take one of a set of codes, and the field that lists the
 /// codes on offer as a bit set.
 fn choice_field(sub: u8, f: u8) -> Option<u8> {
-    use field::{generator as g, meter, rf};
+    use field::{can, generator as g, meter, radio, rf};
     match (sub, f) {
+        (_, radio::MODE) if Radio::from_subsystem(sub).is_some() => Some(radio::MODES),
+        (_, radio::PRESET) if Radio::from_subsystem(sub).is_some() => Some(radio::PRESETS),
+        (subsystem::CAN, can::BIT_RATE) => Some(can::BIT_RATES),
         (subsystem::GENERATOR, g::WAVEFORM) => Some(g::WAVEFORMS),
         (subsystem::RF_GENERATOR, rf::LEVEL) => Some(rf::LEVELS),
         (subsystem::MULTIMETER, meter::FUNCTION) => Some(meter::FUNCTIONS),
@@ -399,15 +462,99 @@ fn choice_field(sub: u8, f: u8) -> Option<u8> {
     }
 }
 
-/// Is this the on/off switch of an output?
-fn is_output(sub: u8, f: u8) -> bool {
+/// Is this an on/off switch?
+fn is_switch(sub: u8, f: u8) -> bool {
     matches!(
         (sub, f),
         (subsystem::DC_SUPPLY, field::dc::OUTPUT)
             | (subsystem::GENERATOR, field::generator::OUTPUT)
             | (subsystem::RF_GENERATOR, field::rf::OUTPUT)
-    )
+            | (subsystem::CAN, field::can::LISTEN)
+            | (subsystem::SOUND, field::sound::TONE)
+            | (subsystem::INFRARED, field::infrared::LISTEN)
+            | (subsystem::NFC, field::nfc::READ)
+            | (
+                subsystem::FM_TRANSMITTER,
+                field::fm::ON | field::fm::SHIELDED
+            )
+    ) || f == field::radio::ARMED && Radio::from_subsystem(sub).is_some()
 }
+
+/// Unanswered requests up to which the host asks for more state by itself.
+const READS_AT_ONCE: usize = 4;
+
+/// Notes kept.
+pub const NOTES: usize = 1_000;
+
+/// Something that happened at the controller, kept for the timeline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub t_us: u64,
+    pub what: Noted,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Noted {
+    /// The controller started; `again` when it had already run in this
+    /// session.
+    Boot {
+        again: bool,
+    },
+    /// Its clock went backwards without a start being reported.
+    ClockReset,
+    /// A setting or status took another value.
+    Changed {
+        sub: u8,
+        field: u8,
+        value: i32,
+    },
+    Log {
+        level: u8,
+        text: String,
+    },
+}
+
+/// Is a change of this field worth a note? Counters and limits are not.
+fn noted(sub: u8, f: u8) -> bool {
+    use field::{can, dc, fm, generator as g, meter, power, radio, rf};
+    match sub {
+        subsystem::FM_TRANSMITTER => matches!(f, fm::ON | fm::FREQUENCY | fm::PRESENT),
+        subsystem::CLOCK => f == field::clock::STATUS,
+        subsystem::DC_SUPPLY => {
+            matches!(
+                f,
+                dc::OUTPUT | dc::VOLTAGE_SET | dc::CURRENT_SET | dc::MODE | dc::PROTECTION
+            )
+        }
+        subsystem::GENERATOR => matches!(f, g::OUTPUT | g::FREQUENCY | g::WAVEFORM),
+        subsystem::RF_GENERATOR => matches!(f, rf::OUTPUT | rf::FREQUENCY | rf::LOCKED),
+        subsystem::MULTIMETER => f == meter::FUNCTION,
+        subsystem::MODULES => f != module::CHECK,
+        subsystem::CAN => matches!(f, can::LISTEN | can::BIT_RATE),
+        subsystem::POWER => matches!(
+            f,
+            power::BOARD | power::EXTERNAL | power::OFF_IN | power::SCREEN
+        ),
+        _ if Radio::from_subsystem(sub).is_some() => {
+            matches!(
+                f,
+                radio::MODE | radio::FREQUENCY | radio::PRESENT | radio::ARMED
+            )
+        }
+        _ => false,
+    }
+}
+
+/// Fields worth a note even in the first report after a start, unless 0.
+fn noted_at_once(sub: u8, f: u8) -> bool {
+    (sub, f) == (subsystem::DC_SUPPLY, field::dc::PROTECTION)
+        || is_switch(sub, f) && sub != subsystem::CAN
+}
+
+/// What a click's request is called.
+const VIBRATION: &str = "vibration";
+/// A pattern on the lights. Nobody waits for it either.
+pub const PATTERN: &str = "light pattern";
 
 /// What the host knows about the connected controller.
 #[derive(Clone, Debug, Default)]
@@ -418,10 +565,28 @@ pub struct Devices {
     pub state: BTreeMap<u8, BTreeMap<u8, Field>>,
     /// SAMPLE series by (channel, unit code).
     pub sensors: BTreeMap<(u8, u8), Sensor>,
+    /// CAN frames heard.
+    pub can: crate::can::Table,
+    /// What each radio heard, in the order of [`Radio::ALL`].
+    pub radios: [crate::radio::Log; 3],
+    /// NFC tags read.
+    pub nfc: crate::tags::Nfc,
+    /// Infrared signals heard.
+    pub infrared: crate::infrared::Ear,
+    /// The motion sensor.
+    pub motion: crate::motion::Motion,
+    /// Correction for the multimeter's readings that arrive uncalibrated.
+    pub meter_cal: std::sync::Arc<crate::meter_cal::MeterCal>,
+    /// Those readings as received, for taking new calibration points.
+    pub meter_raw: VecDeque<crate::meter_cal::Raw>,
     pub logs: VecDeque<(u64, u8, String)>,
+    /// Starts, changes and log lines, oldest first.
+    pub notes: VecDeque<Note>,
     pub pending: Vec<Pending>,
     pub results: VecDeque<RequestResult>,
     pub requests: RequestStats,
+    /// Subsystems to ask for after a boot, see [`Self::read_next`].
+    to_read: VecDeque<u8>,
     /// Set for a recorded session: nothing is requested, automatically or
     /// by the person.
     pub passive: bool,
@@ -478,9 +643,28 @@ impl Devices {
             .find(|r| r.target == Some((sub, f)))
     }
 
+    /// Everything asked for after a boot has been answered, and nothing else is
+    /// pending.
+    pub fn settled(&self) -> bool {
+        self.epoch.is_some() && self.to_read.is_empty() && self.pending.is_empty()
+    }
+
+    /// Somebody waits for an answer. Nobody does after a click.
+    pub fn awaited(&self) -> bool {
+        let idle = [VIBRATION, PATTERN];
+        self.pending.iter().any(|p| !idle.contains(&&*p.what))
+    }
+
     /// Take the bytes the transport should send.
     pub fn take_outbox(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.outbox)
+    }
+
+    fn note(&mut self, t_us: u64, what: Noted) {
+        if self.notes.len() == NOTES {
+            self.notes.pop_front();
+        }
+        self.notes.push_back(Note { t_us, what });
     }
 
     /// Process one link event at host time `now_us`.
@@ -488,25 +672,43 @@ impl Devices {
         match e {
             Event::Epoch(ep) => {
                 // A new boot: everything the old one reported is void.
+                let again = self.epoch.is_some();
+                self.note(now_us, Noted::Boot { again });
                 self.epoch = Some(*ep);
                 self.state.clear();
+                self.motion = Default::default();
                 self.heartbeat_flags = 0;
                 if self.passive {
                     return;
                 }
+                self.to_read.clear();
                 for (cap, sub) in [
                     (capability::DC_SUPPLY, subsystem::DC_SUPPLY),
                     (capability::GENERATOR, subsystem::GENERATOR),
                     (capability::RF_GENERATOR, subsystem::RF_GENERATOR),
                     (capability::MULTIMETER, subsystem::MULTIMETER),
                     (capability::MODULES, subsystem::MODULES),
+                    (capability::CAN, subsystem::CAN),
+                    (capability::POWER, subsystem::POWER),
+                    (capability::RADIO, subsystem::LORA),
+                    (capability::RADIO, subsystem::CC1101),
+                    (capability::RADIO, subsystem::NRF24),
+                    (capability::SOUND, subsystem::SOUND),
+                    (capability::FM_TRANSMITTER, subsystem::FM_TRANSMITTER),
+                    (capability::CLOCK, subsystem::CLOCK),
+                    (capability::INFRARED, subsystem::INFRARED),
+                    (capability::NFC, subsystem::NFC),
+                    (capability::UPDATE, subsystem::UPDATE),
+                    (capability::HAPTIC, subsystem::HAPTIC),
+                    (capability::LIGHTS, subsystem::LIGHTS),
                 ] {
                     if ep.capabilities & cap != 0 {
-                        self.request(now_us, command::GET_STATE, &[sub], None, "read state");
+                        self.to_read.push_back(sub);
                     }
                 }
+                self.read_next(now_us);
             }
-            Event::ClockReset => {}
+            Event::ClockReset => self.note(now_us, Noted::ClockReset),
             Event::Data(t) => match &t.message {
                 Message::Heartbeat { flags, .. } => self.heartbeat_flags = *flags,
                 Message::State {
@@ -515,6 +717,22 @@ impl Devices {
                     flags,
                     value,
                 } => {
+                    let before = self.value(*subsystem, *field);
+                    if noted(*subsystem, *field)
+                        && match before {
+                            Some(v) => v != *value,
+                            None => *value != 0 && noted_at_once(*subsystem, *field),
+                        }
+                    {
+                        self.note(
+                            t.aligned_us,
+                            Noted::Changed {
+                                sub: *subsystem,
+                                field: *field,
+                                value: *value,
+                            },
+                        );
+                    }
                     self.state.entry(*subsystem).or_default().insert(
                         *field,
                         Field {
@@ -531,6 +749,8 @@ impl Devices {
                     calibration,
                     value,
                 } => {
+                    let (value, calibration) =
+                        self.corrected(t.aligned_us, *channel, *quality, *calibration, *value);
                     let s = self
                         .sensors
                         .entry((*channel, unit.to_u8()))
@@ -538,25 +758,64 @@ impl Devices {
                             channel: *channel,
                             unit: *unit,
                             quality: *quality,
-                            calibration: *calibration,
+                            calibration,
                             points: VecDeque::with_capacity(SENSOR_HISTORY),
                         });
                     s.quality = *quality;
-                    s.calibration = *calibration;
+                    s.calibration = calibration;
                     if s.points.len() == SENSOR_HISTORY {
                         s.points.pop_front();
                     }
                     s.points.push_back(SensorPoint {
                         t_us: t.aligned_us,
-                        value: *value,
+                        value,
                         valid: *quality == Quality::Valid,
                     });
                 }
+                Message::Can { records } => {
+                    for f in can::Records::new(records) {
+                        self.can.push(t.aligned_us, f);
+                    }
+                }
+                Message::Packet { payload } => {
+                    if let Some(p) = Packet::parse(payload) {
+                        let preset = self.value(p.radio.subsystem(), field::radio::PRESET);
+                        self.radios[p.radio as usize].packet(t.aligned_us, &p, preset);
+                    }
+                }
+                Message::Levels { payload } => {
+                    if let Some(l) = Levels::parse(payload) {
+                        self.radios[l.radio as usize].levels(t.aligned_us, &l);
+                    }
+                }
+                Message::Tag { payload } => {
+                    if let Some(tag) = crate::protocol::nfc::Tag::parse(payload) {
+                        self.nfc.tag(t.aligned_us, &tag);
+                    }
+                }
+                Message::TagMemory { payload } => {
+                    if let Some(m) = crate::protocol::nfc::Memory::parse(payload) {
+                        self.nfc.memory(&m);
+                    }
+                }
+                Message::Infrared { payload } => {
+                    if let Some(p) = crate::protocol::infrared::Part::parse(payload) {
+                        self.infrared.take(t.aligned_us, &p);
+                    }
+                }
+                Message::Motion { motion } => self.motion.ingest(t.aligned_us, now_us, *motion),
                 Message::Log { level, text } => {
                     if self.logs.len() == LOG_LINES {
                         self.logs.pop_front();
                     }
                     self.logs.push_back((now_us, *level, text.clone()));
+                    self.note(
+                        t.aligned_us,
+                        Noted::Log {
+                            level: *level,
+                            text: text.clone(),
+                        },
+                    );
                 }
                 Message::Ack {
                     correlation,
@@ -584,18 +843,133 @@ impl Devices {
                         Outcome::Refused(*st)
                     };
                     self.finish(p, outcome, now_us);
+                    self.read_next(now_us);
                 }
                 _ => {}
             },
         }
     }
 
-    /// Expire requests that got no answer, and keep a DC or RF output
+    /// Ask for the next subsystems. A few at a time: the controller answers
+    /// each with many frames, and all the requests at once would overflow
+    /// its receive buffer meanwhile.
+    fn read_next(&mut self, now_us: u64) {
+        while self.pending.len() < READS_AT_ONCE {
+            let Some(sub) = self.to_read.pop_front() else {
+                return;
+            };
+            self.request(now_us, command::GET_STATE, &[sub], None, "read state");
+        }
+    }
+
+    /// The multimeter's readings with the person's calibration. Applied here,
+    /// in the order of arrival, because the range may change with the next
+    /// frame. Readings that carry another state are left as they are, so
+    /// simulated ones are never corrected.
+    fn corrected(
+        &mut self,
+        t_us: u64,
+        channel: u8,
+        quality: Quality,
+        calibration: Calibration,
+        value: i32,
+    ) -> (i32, Calibration) {
+        use field::meter as m;
+        if channel != crate::protocol::channel::METER || calibration != Calibration::Uncalibrated {
+            return (value, calibration);
+        }
+        let sub = subsystem::MULTIMETER;
+        let function = self.value(sub, m::FUNCTION).unwrap_or(0);
+        let range = self.value(sub, m::RANGE).unwrap_or(0).clamp(0, 255) as u8;
+        if self.meter_raw.len() == crate::meter_cal::HISTORY {
+            self.meter_raw.pop_front();
+        }
+        self.meter_raw.push_back(crate::meter_cal::Raw {
+            t_us,
+            function,
+            range,
+            value,
+            quality,
+        });
+        if quality != Quality::Valid {
+            return (value, calibration);
+        }
+        match self.meter_cal.apply(function, range, value) {
+            (v, true) => (v, Calibration::User),
+            (v, false) => (v, calibration),
+        }
+    }
+
+    /// The battery as last measured; `None` without the power board.
+    pub fn battery(&self) -> Option<crate::battery::Reading> {
+        use field::power as p;
+        if self.value(subsystem::POWER, p::BOARD) != Some(1) {
+            return None;
+        }
+        let v = self.sensor(channel::BATTERY_VOLTAGE, Unit::Microvolt)?;
+        let v = v.last().filter(|p| p.valid)?;
+        let i = self
+            .sensor(channel::BATTERY_CURRENT, Unit::Microamp)
+            .and_then(Sensor::last)
+            .filter(|p| p.valid);
+        Some(crate::battery::Reading {
+            at_us: v.t_us,
+            uv: v.value,
+            ua: i.map(|p| p.value),
+            external: match self.value(subsystem::POWER, p::EXTERNAL) {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            },
+        })
+    }
+
+    /// The deck's clock: its state, and its time in ms since 1970. The time
+    /// is `None` when the clock has not spoken for 3 s.
+    pub fn clock(&self, now_us: u64) -> Option<(i32, Option<i64>)> {
+        use field::clock as c;
+        let state = self.value(subsystem::CLOCK, c::STATUS)?;
+        let time = self.field(subsystem::CLOCK, c::TIME).and_then(|t| {
+            let since = now_us.saturating_sub(t.at_us);
+            let ms = (crate::protocol::clock::EPOCH + i64::from(t.value)) * 1_000;
+            (since < 3_000_000).then_some(ms + (since / 1_000) as i64)
+        });
+        Some((state, time))
+    }
+
+    /// The radio that may send now, if any.
+    pub fn armed(&self) -> Option<Radio> {
+        let on = |r: &Radio| self.value(r.subsystem(), field::radio::ARMED) >= Some(1);
+        Radio::ALL.into_iter().find(on)
+    }
+
+    /// True while this host has to keep something going: an output, a
+    /// transmitter, the running lights, or the dark of a screen that is
+    /// switched off.
+    pub fn keeps_alive(&self) -> bool {
+        let dark = self.value(subsystem::POWER, field::power::SCREEN) == Some(0);
+        let lights = [field::lights::EFFECT, field::lights::CUE]
+            .iter()
+            .any(|x| self.value(subsystem::LIGHTS, *x).unwrap_or(0) != 0);
+        self.something_on() || !self.passive && (dark || lights)
+    }
+
+    /// True while a DC or RF output, a transmitter, the NFC reader or the
+    /// panel's tone is on.
+    pub fn something_on(&self) -> bool {
+        !self.passive
+            && (self.value(subsystem::DC_SUPPLY, field::dc::OUTPUT) == Some(1)
+                || self.value(subsystem::RF_GENERATOR, field::rf::OUTPUT) == Some(1)
+                || self.value(subsystem::SOUND, field::sound::TONE) == Some(1)
+                || self.value(subsystem::FM_TRANSMITTER, field::fm::ON) == Some(1)
+                || self.value(subsystem::NFC, field::nfc::READ) == Some(1)
+                || self.armed().is_some())
+    }
+
+    /// Expire requests that got no answer, and keep an output or transmitter
     /// alive with a PING every [`KEEPALIVE_US`].
     pub fn tick(&mut self, now_us: u64) {
-        let output_on = self.value(subsystem::DC_SUPPLY, field::dc::OUTPUT) == Some(1)
-            || self.value(subsystem::RF_GENERATOR, field::rf::OUTPUT) == Some(1);
-        if output_on && !self.passive {
+        if self.keeps_alive() {
             let due = self
                 .last_keepalive_us
                 .is_none_or(|t| now_us.saturating_sub(t) >= KEEPALIVE_US);
@@ -613,6 +987,7 @@ impl Devices {
             self.requests.timeouts += 1;
             self.finish(p, Outcome::Timeout, now_us);
         }
+        self.read_next(now_us);
     }
 
     fn finish(&mut self, p: Pending, outcome: Outcome, now_us: u64) {
@@ -682,6 +1057,23 @@ impl Devices {
         correlation
     }
 
+    /// Shake the deck once. False when nothing here can, or the last one has
+    /// not been answered yet: a click that comes late is worse than none.
+    pub fn vibrate(&mut self, now_us: u64, effect: u8, strength: u8) -> bool {
+        let there = self.value(subsystem::HAPTIC, field::haptic::PRESENT) == Some(1);
+        if self.passive || !there || self.pending.iter().any(|p| p.what == VIBRATION) {
+            return false;
+        }
+        self.request(
+            now_us,
+            command::VIBRATE,
+            &[effect, strength],
+            None,
+            VIBRATION,
+        );
+        true
+    }
+
     /// Check a SET against what the controller reported, without sending.
     pub fn check_set(&self, sub: u8, f: u8, value: i32) -> Result<(), SetError> {
         if self.passive {
@@ -710,8 +1102,104 @@ impl Devices {
                 return Err(SetError::NotOffered);
             }
         }
-        if is_output(sub, f) && !(0..=1).contains(&value) {
+        let percent = f == field::radio::POWER_PERCENT && Radio::from_subsystem(sub).is_some()
+            || (sub, f) == (subsystem::FM_TRANSMITTER, field::fm::PERCENT);
+        if sub == subsystem::LIGHTS && !crate::protocol::lights::valid(f, value) {
             return Err(SetError::NotOffered);
+        }
+        if percent && !(1..=100).contains(&value) {
+            return Err(SetError::OutOfRange { min: 1, max: 100 });
+        }
+        if sub == subsystem::DC_SUPPLY && self.too_much_power(f, value) {
+            return Err(SetError::TooMuchPower);
+        }
+        // A transmitter also has 2: outside the licence-free limits.
+        let most = 1 + i32::from(f == field::radio::ARMED && Radio::from_subsystem(sub).is_some());
+        if is_switch(sub, f) && !(0..=most).contains(&value) {
+            return Err(SetError::NotOffered);
+        }
+        Ok(())
+    }
+
+    /// Would this setting let the DC supply take more than the battery can
+    /// carry? A lower one never does.
+    fn too_much_power(&self, f: u8, value: i32) -> bool {
+        use field::dc;
+        let get = |x| self.value(subsystem::DC_SUPPLY, x);
+        let on = get(dc::OUTPUT) == Some(1);
+        let (Some(max), Some(v), Some(i)) = (
+            get(dc::POWER_MAX),
+            get(dc::VOLTAGE_SET),
+            get(dc::CURRENT_SET),
+        ) else {
+            return false;
+        };
+        let (new_v, new_i) = match f {
+            dc::OUTPUT if value == 1 && !on => (v, i),
+            dc::VOLTAGE_SET if on && value > v => (value, i),
+            dc::CURRENT_SET if on && value > i => (v, value),
+            _ => return false,
+        };
+        crate::protocol::power::too_much(new_v, new_i, max)
+    }
+
+    /// Could this packet be sent now?
+    pub fn check_send(&self, radio: Radio, data: &[u8]) -> Result<(), SetError> {
+        use crate::protocol::transmit::{airtime_us, longest};
+        use field::radio as f;
+        let get = |x| self.value(radio.subsystem(), x);
+        if self.passive {
+            return Err(SetError::Recording);
+        }
+        let armed = get(f::ARMED).ok_or(SetError::Unknown)?;
+        if data.is_empty() || data.len() > longest(radio) {
+            return Err(SetError::Length);
+        }
+        if get(f::POWER).is_none_or(|v| v == i32::MIN) {
+            return Err(SetError::NotAllowed);
+        }
+        if armed == 0 {
+            return Err(SetError::NotArmed);
+        }
+        if armed != 2 && get(f::RULE) != Some(field::radio_rule::PERMITTED) {
+            return Err(SetError::NotConfirmed);
+        }
+        let us = airtime_us(radio, get(f::PRESET).unwrap_or(0), data.len());
+        if i64::from(get(f::AIR_LEFT).unwrap_or(0)) * 1_000 < i64::from(us) {
+            return Err(SetError::Airtime);
+        }
+        Ok(())
+    }
+
+    /// Check and queue one packet for a radio that is armed.
+    pub fn send_packet(&mut self, now_us: u64, radio: Radio, data: &[u8]) -> Result<u16, SetError> {
+        self.check_send(radio, data)?;
+        let mut args = vec![radio.subsystem()];
+        args.extend(data);
+        Ok(self.request(now_us, command::TRANSMIT, &args, None, "send packet"))
+    }
+
+    /// Queue an infrared signal for the LED.
+    pub fn send_infrared(
+        &mut self,
+        now_us: u64,
+        s: &crate::infrared::Signal,
+    ) -> Result<(), SetError> {
+        if self.passive {
+            return Err(SetError::Recording);
+        }
+        if self
+            .field(subsystem::INFRARED, field::infrared::SENDING)
+            .is_none()
+        {
+            return Err(SetError::Unknown);
+        }
+        if !s.sendable() {
+            return Err(SetError::Length);
+        }
+        let target = Some((subsystem::INFRARED, field::infrared::SENDING));
+        for args in s.requests() {
+            self.request(now_us, command::SEND_INFRARED, &args, target, "infrared");
         }
         Ok(())
     }
@@ -931,7 +1419,239 @@ mod tests {
         }
     }
 
+    #[test]
+    fn can_is_silent_until_asked_and_its_bit_rate_can_be_found() {
+        use crate::can::{Search, Step};
+        use crate::protocol::field::can as c;
+        let mut r = Rig::new();
+        r.run(1_000_000);
+        let sub = subsystem::CAN;
+        assert_eq!(r.devices.value(sub, c::LISTEN), Some(0));
+        assert_eq!(r.devices.can.total, 0, "nothing is heard while off");
+        assert_eq!(
+            r.devices.check_set(sub, c::LISTEN, 2),
+            Err(SetError::NotOffered)
+        );
+        assert_eq!(
+            r.devices.check_set(sub, c::BIT_RATE, 9),
+            Err(SetError::NotOffered)
+        );
+        assert_eq!(
+            r.devices.check_set(sub, c::LOST, 0),
+            Err(SetError::ReadOnly)
+        );
+        // At a wrong rate there are errors and no frames.
+        for (f, v) in [(c::BIT_RATE, 4), (c::LISTEN, 1)] {
+            r.devices.set(r.now, sub, f, v, "can").unwrap();
+        }
+        r.run(2_000_000);
+        assert_eq!(r.devices.can.total, 0);
+        assert!(r.devices.value(sub, c::ERRORS).unwrap() > 0);
+        let mut s = Search::new(r.devices.value(sub, c::BIT_RATES).unwrap());
+        let found = loop {
+            let at = r
+                .devices
+                .field(sub, c::BIT_RATE)
+                .map(|f| (f.value, f.at_us));
+            match s.step(r.now, at, r.devices.can.total) {
+                Step::Set(v) => {
+                    r.devices.set(r.now, sub, c::BIT_RATE, v, "rate").unwrap();
+                }
+                Step::Wait => {}
+                end => break end,
+            }
+            r.run(20_000);
+        };
+        assert_eq!(found, Step::Found(6));
+        r.run(3_000_000);
+        let t = &r.devices.can;
+        assert_eq!(t.rows().len(), 8);
+        let first = t.rows().next().unwrap();
+        assert_eq!(first.last.id, 0x0C1);
+        assert_eq!(first.interval_us, Some(20_000));
+        assert_eq!(r.session.stats.crc_errors, 0);
+        // A new boot stops listening; what was heard stays.
+        let heard = t.total;
+        r.dev.reboot();
+        r.now = 0;
+        r.run(1_000_000);
+        assert_eq!(r.devices.value(sub, c::LISTEN), Some(0));
+        assert_eq!(r.devices.can.total, heard);
+    }
+
+    #[test]
+    fn a_radio_sends_only_when_armed_and_is_kept_armed_by_the_host() {
+        use crate::protocol::field::{radio as f, radio_rule as rule};
+        let mut r = Rig::new();
+        r.run(1_000_000);
+        let sub = Radio::Lora.subsystem();
+        let send = |r: &mut Rig| r.devices.send_packet(r.now, Radio::Lora, b"MV-DECK 1");
+        let set = |r: &mut Rig, f, v| r.devices.set(r.now, sub, f, v, "radio").map(|_| ());
+        assert_eq!(send(&mut r), Err(SetError::NotArmed));
+        assert_eq!(r.devices.value(sub, f::POWER), Some(200), "1 % at first");
+        set(&mut r, f::POWER_PERCENT, 16).unwrap();
+        r.run(200_000);
+        assert_eq!(r.devices.value(sub, f::POWER), Some(1_400));
+        assert_eq!(r.devices.value(sub, f::RULE), Some(rule::PERMITTED));
+        let refused = SetError::OutOfRange { min: 1, max: 100 };
+        assert_eq!(set(&mut r, f::POWER_PERCENT, 101), Err(refused));
+        set(&mut r, f::ARMED, 1).unwrap();
+        r.run(5_000_000);
+        assert_eq!(r.devices.armed(), Some(Radio::Lora), "kept alive");
+        send(&mut r).unwrap();
+        r.run(500_000);
+        let log = &r.devices.radios[0];
+        assert_eq!((log.total, log.sent), (0, 1));
+        assert!(log.packets[0].sent);
+        assert_eq!(r.devices.value(sub, f::SENT), Some(1));
+        // Outside the limits each new setting needs a confirmation.
+        for (field, v, why) in [
+            (f::FREQUENCY, 915_000, rule::BAND),
+            (f::POWER_PERCENT, 100, rule::BAND),
+            (f::FREQUENCY, 868_100, rule::POWER),
+        ] {
+            set(&mut r, field, v).unwrap();
+            r.run(200_000);
+            assert_eq!(r.devices.value(sub, f::RULE), Some(why));
+            assert_eq!(r.devices.value(sub, f::ARMED), Some(1));
+            assert_eq!(send(&mut r), Err(SetError::NotConfirmed));
+            set(&mut r, f::ARMED, 2).unwrap();
+            r.run(200_000);
+            assert_eq!(r.devices.armed(), Some(Radio::Lora));
+            send(&mut r).unwrap();
+            r.run(500_000);
+        }
+        set(&mut r, f::POWER_PERCENT, 16).unwrap();
+        // The deck does not send into other people's networks at all.
+        set(&mut r, f::PRESET, 7).unwrap();
+        r.run(200_000);
+        assert_eq!(send(&mut r), Err(SetError::NotAllowed));
+        // SF12: one second a packet, and then the hour's share is used up.
+        set(&mut r, f::PRESET, 5).unwrap();
+        r.run(200_000);
+        let mut n = 0;
+        while send(&mut r).is_ok() {
+            r.run(1_500_000);
+            n += 1;
+        }
+        assert_eq!((n, send(&mut r)), (3, Err(SetError::Airtime)));
+        assert_eq!(r.devices.radios[0].sent, 7);
+        let no = r.devices.check_send(Radio::Lora, &[0; 61]);
+        assert_eq!(no, Err(SetError::Length));
+    }
+
+    #[test]
+    fn radios_hear_only_when_asked_and_only_what_matches() {
+        use crate::protocol::field::{radio as f, radio_mode as mode};
+        use crate::protocol::radio::Measure;
+        let mut r = Rig::new();
+        r.run(1_000_000);
+        for radio in Radio::ALL {
+            let (sub, k) = (radio.subsystem(), radio as usize);
+            let set = |r: &mut Rig, f, v| {
+                r.devices.set(r.now, sub, f, v, "radio").unwrap();
+                r.run(100_000);
+                assert_eq!(r.devices.value(sub, f), Some(v), "{radio:?}");
+            };
+            assert_eq!(r.devices.value(sub, f::MODE), Some(mode::OFF));
+            assert_eq!(r.devices.radios[k].total, 0);
+            set(&mut r, f::MODE, mode::LISTEN);
+            r.run(10_000_000);
+            let heard = r.devices.radios[k].total;
+            assert!(heard >= 3, "{radio:?} heard {heard}");
+            let last = r.devices.radios[k].packets.back().unwrap();
+            assert_eq!(last.preset, Some(radio.presets()[0]));
+            assert!(last.text().is_some());
+            // Another modulation: the same signal is there but unreadable.
+            set(&mut r, f::PRESET, 1);
+            r.run(10_000_000);
+            assert!(r.devices.radios[k].total <= heard + 1, "{radio:?}");
+            set(&mut r, f::MODE, mode::SCAN);
+            r.run(3_000_000);
+            let scan = r.devices.radios[k].scan.clone().unwrap();
+            assert!(scan.values.iter().all(Option::is_some), "{radio:?}");
+            assert_eq!(scan.measure == Measure::Busy, radio == Radio::Nrf24);
+            // The made-up node stands out where it sends.
+            let khz = r.devices.value(sub, f::FREQUENCY).unwrap();
+            let near = (scan.khz(scan.strongest().unwrap().0) - khz).abs();
+            assert!(near <= scan.step_khz, "{radio:?} is {near} kHz off");
+            assert_eq!(
+                r.devices.check_set(sub, f::MODE, 3),
+                Err(SetError::NotOffered)
+            );
+            assert_eq!(
+                r.devices.check_set(sub, f::PRESET, 20),
+                Err(SetError::NotOffered)
+            );
+            assert_eq!(
+                r.devices.check_set(sub, f::LOST, 0),
+                Err(SetError::ReadOnly)
+            );
+        }
+        assert_eq!(r.session.stats.crc_errors, 0);
+        r.dev.reboot();
+        r.now = 0;
+        r.run(1_000_000);
+        for radio in Radio::ALL {
+            let sub = radio.subsystem();
+            assert_eq!(r.devices.value(sub, f::MODE), Some(mode::OFF));
+        }
+    }
+
     use crate::protocol::field::dc;
+
+    #[test]
+    fn the_clock_runs_and_takes_a_new_time() {
+        use crate::protocol::{clock, field::clock as c, field::clock_status as is};
+        let mut r = Rig::new();
+        r.run(2_500_000);
+        let (state, t) = r.devices.clock(r.now).unwrap();
+        assert_eq!(state, is::RUNS);
+        let first = t.unwrap();
+        r.run(2_000_000);
+        let (_, t) = r.devices.clock(r.now).unwrap();
+        assert!((t.unwrap() - first - 2_000).abs() < 60, "{t:?} {first}");
+        let new = clock::PLAUSIBLE + 1_000;
+        r.devices
+            .set(r.now, subsystem::CLOCK, c::TIME, new, "clock")
+            .unwrap();
+        r.run(1_500_000);
+        let (_, t) = r.devices.clock(r.now).unwrap();
+        let ms = t.unwrap() - (clock::EPOCH + i64::from(new)) * 1_000;
+        assert!((1_300..1_600).contains(&ms), "{ms}");
+        // An old time is not carried on by itself.
+        assert_eq!(r.devices.clock(r.now + 4_000_000), Some((is::RUNS, None)));
+    }
+
+    #[test]
+    fn the_fm_transmitter_needs_its_box_and_a_host() {
+        use crate::protocol::field::fm as f;
+        const SUB: u8 = subsystem::FM_TRANSMITTER;
+        let mut r = Rig::new();
+        r.run(600_000);
+        let set = |r: &mut Rig, x, v| r.devices.set(r.now, SUB, x, v, "fm");
+        for (x, v) in [(f::PERCENT, 0), (f::FREQUENCY, 108_000), (f::ON, 2)] {
+            assert!(set(&mut r, x, v).is_err());
+        }
+        set(&mut r, f::ON, 1).unwrap();
+        r.run(300_000);
+        assert_eq!(
+            r.devices.value(SUB, f::ON),
+            Some(0),
+            "refused without a box"
+        );
+        for (x, v) in [(f::PERCENT, 100), (f::SHIELDED, 1), (f::ON, 1)] {
+            set(&mut r, x, v).unwrap();
+        }
+        r.run(3_000_000);
+        // The host keeps it alive.
+        assert_eq!(r.devices.value(SUB, f::ON), Some(1));
+        assert_eq!(r.devices.value(SUB, f::LEVEL), Some(115));
+        set(&mut r, f::ON, 0).unwrap();
+        r.run(300_000);
+        assert_eq!(r.devices.value(SUB, f::ON), Some(0));
+        assert_eq!(r.devices.value(SUB, f::SHIELDED), Some(0));
+    }
 
     #[test]
     fn simulator_reports_its_supply_and_accepts_settings() {
@@ -952,7 +1672,7 @@ mod tests {
             assert!(d.field(subsystem::DC_SUPPLY, f).is_some(), "field {f:#x}");
         }
         assert!(!d.field(subsystem::DC_SUPPLY, dc::MODE).unwrap().writable);
-        assert_eq!(d.requests.accepted, 5, "every GET_STATE answered");
+        assert_eq!(d.requests.accepted, 17, "every GET_STATE answered");
         // Set 5 V and 1 A, switch on, and watch the output follow.
         r.devices
             .set(
@@ -1327,5 +2047,71 @@ mod tests {
         assert!(frames > 3, "{frames}");
         assert!(t.simulate(SimControl::Cable(false)));
         assert!(t.write(&[0]).is_err(), "unplugged cable refuses writes");
+    }
+
+    #[test]
+    fn the_battery_empties_and_a_missing_reading_is_no_battery() {
+        use crate::battery::{Guard, State};
+        let mut dev = SimDevice::new(3);
+        let mut d = Devices::default();
+        assert_eq!(d.battery(), None);
+        let mut session = crate::link::Session::default();
+        let mut deframer = crate::protocol::Deframer::default();
+        let mut guard = Guard::default();
+        let mut run = |dev: &mut SimDevice, d: &mut Devices, from: u64, to: u64| {
+            let mut state = guard.state();
+            for k in from * 10..to * 10 {
+                let now = k * 100_000;
+                let mut bytes = Vec::new();
+                dev.receive(&d.take_outbox());
+                dev.advance(now, &mut bytes);
+                deframer.push(&bytes, |r| {
+                    session.frame(r.unwrap(), now, |e| d.ingest(&e, now));
+                });
+                d.tick(now);
+                state = guard.update(now, d.battery());
+            }
+            state
+        };
+        assert_eq!(run(&mut dev, &mut d, 0, 5), State::Good);
+        let b = d.battery().unwrap();
+        assert_eq!((b.external, b.ua), (Some(false), Some(1_400_000)));
+        dev.next_battery();
+        assert!(matches!(
+            run(&mut dev, &mut d, 5, 30),
+            State::Countdown { .. }
+        ));
+        dev.next_battery();
+        assert_eq!(run(&mut dev, &mut d, 30, 32), State::External);
+        // Nothing here can be switched off, so nothing is offered.
+        use field::power::OFF_IN;
+        assert_eq!(
+            d.check_set(subsystem::POWER, OFF_IN, 10),
+            Err(SetError::ReadOnly)
+        );
+    }
+
+    #[test]
+    fn a_click_is_dropped_rather_than_late() {
+        let mut d = Devices::default();
+        assert!(!d.vibrate(0, 1, 2), "no motor");
+        let there = Field {
+            value: 1,
+            writable: false,
+            at_us: 0,
+        };
+        d.state
+            .entry(subsystem::HAPTIC)
+            .or_default()
+            .insert(field::haptic::PRESENT, there);
+        assert!(d.vibrate(0, 1, 2));
+        assert!(!d.vibrate(50_000, 1, 2), "the last one is unanswered");
+        assert_eq!(d.requests.sent, 1);
+        assert!(!d.awaited());
+        d.request(0, command::GET_STATE, &[], None, "read state");
+        assert!(d.awaited());
+        d.pending.clear();
+        d.passive = true;
+        assert!(!d.vibrate(0, 1, 2), "a recording is only read");
     }
 }
