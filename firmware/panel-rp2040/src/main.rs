@@ -12,8 +12,9 @@
 //!
 //! On request it restarts into the loader in the ROM, for a new program.
 //!
-//! It draws the running lights round the deck's edge (subsystem 18), dark
-//! until the computer asks for them and again when that falls silent.
+//! It draws the running lights round the deck's edge (subsystem 18): a show of
+//! its own after the deck is switched on, then what the computer asks for,
+//! and dark when that falls silent.
 //!
 //! It also hears infrared remote controls and sends their signals (subsystem
 //! 14).
@@ -139,6 +140,8 @@ async fn main(_spawner: Spawner) {
     core::hint::black_box(MARK);
     let p = embassy_rp::init(Default::default());
     let mut watchdog = Watchdog::new(p.WATCHDOG);
+    // Restarted while the deck runs, the lights begin dark.
+    let switched_on = watchdog.reset_reason().is_none();
     watchdog.start(Duration::from_millis(1_000));
     let boot_id = RoscRng.next_u32();
 
@@ -257,7 +260,11 @@ async fn main(_spawner: Spawner) {
         answers: Cell::new(Answers::default()),
         speaker: Cell::new(Speaker::default()),
         infrared: infrared::Shared::default(),
-        lights: Cell::new(Lights::default()),
+        lights: Cell::new(if switched_on {
+            Lights::switched_on(Instant::now().as_micros())
+        } else {
+            Lights::default()
+        }),
         light_power: Cell::new(false),
         heard: Cell::new(0),
         hello_requested: Cell::new(true),

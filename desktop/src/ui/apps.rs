@@ -999,6 +999,7 @@ impl Shell {
                 w.brightness = b.clamp(5, 100);
             }
             C::Speed(n) => w.speed = w.speed.saturating_add(n).clamp(1, 10),
+            C::Start => return self.lights.play(Instant::now()),
         }
         self.save_settings();
     }

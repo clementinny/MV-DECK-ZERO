@@ -226,7 +226,7 @@ Read only: PRESENT (0x01, 1 while the DRV2605L answers). The host sends VIBRATE 
 
 Four writable fields: EFFECT (0x01: 0 dark, 1 steady, 2 running, 3 breathing, 4 sweep, 5 blinking), COLOUR (0x02: 0 neon, 1 cyan, 2 magenta, 3 yellow, 4 green, 5 red, 6 white), BRIGHTNESS (0x03, 1 to 100 %) and SPEED (0x04, 1 to 10). What each one looks like is in [`lights.rs`](../protocol/src/lights.rs), the same for the strip and for the application's picture.
 
-The panel keeps the strip below 400 mA by darkening the whole picture. Dark also takes away its 5 V. It is dark after every start and after 3 s without a frame from the host. It never blinks more than 2.5 times a second.
+The panel keeps the strip below 400 mA by darkening the whole picture. Dark also takes away its 5 V. It is dark 3 s after the last frame from the host, going out one light after another. When the deck is switched on, the panel plays a show of its own (`opening` in the same file) while EFFECT reads 0. It ends with the first SET of EFFECT, 2 s after the first frame from the host, or after 60 s. After any other start of the panel's program the strip stays dark. It never blinks more than 2.5 times a second.
 
 ### New programs, subsystem 16
 

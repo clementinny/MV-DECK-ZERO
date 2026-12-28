@@ -9,7 +9,7 @@
 use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio_programs::ws2812::{Grb, PioWs2812};
 use embassy_time::{Duration, Instant, Ticker, Timer};
-use mv_deck_protocol::lights::{Picture, COUNT, FRAME_MS};
+use mv_deck_protocol::lights::{closing, Picture, COUNT, FRAME_MS};
 use smart_leds::RGB8;
 
 pub type Strip = PioWs2812<'static, PIO0, 1, COUNT, Grb>;
@@ -27,12 +27,32 @@ pub async fn run(mut strip: Strip, s: &crate::Shared) {
         // The expander is written within one look at the keys.
         Timer::after(RISE).await;
         let mut ticker = Ticker::every(Duration::from_millis(FRAME_MS.into()));
-        while s.lights.get().on() {
-            let ms = Instant::now().as_millis() as u32;
-            strip
-                .write(&colours(&s.lights.get().wish.picture(ms)))
-                .await;
+        let begun = Instant::now();
+        let mut last = [[0; 3]; COUNT];
+        loop {
+            let now = Instant::now();
+            let mut lights = s.lights.get();
+            lights.settle(now.as_micros(), s.heard.get());
+            s.lights.set(lights);
+            if !lights.on() {
+                break;
+            }
+            let since = (now - begun).as_millis() as u32;
+            last = lights.picture(now.as_millis() as u32, since);
+            strip.write(&colours(&last)).await;
             ticker.next().await;
+        }
+        // They go out one after another, unless somebody wants them again.
+        let end = Instant::now();
+        while let Some(p) = closing(&last, end.elapsed().as_millis() as u32) {
+            if s.lights.get().on() {
+                break;
+            }
+            strip.write(&colours(&p)).await;
+            ticker.next().await;
+        }
+        if s.lights.get().on() {
+            continue;
         }
         // Dark first, then without power.
         strip.write(&colours(&[[0; 3]; COUNT])).await;

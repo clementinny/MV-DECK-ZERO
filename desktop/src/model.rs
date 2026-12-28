@@ -732,6 +732,8 @@ pub enum LightsCommand {
     Step(i32),
     /// Steps, 1 to 10 in all.
     Speed(i32),
+    /// Play the show of the start on the screen.
+    Start,
 }
 
 /// Requests from the camera's page.

@@ -344,6 +344,7 @@ pub const ENTRIES: &[Entry] = &[
     e(&[Lights], "Running", Here, "Four comets run round the deck."),
     e(&[Lights], "Breathing", Here, "All lights grow and fade together."),
     e(&[Lights], "Sweep", Here, "One light sweeps across the top and the bottom, and back."),
+    e(&[Lights], "Show the start", Here, "Plays on this screen what the lights do by themselves when the deck is switched on."),
     e(&[Lights], "Neon", Here, "Cyan, blue, magenta and violet, taking turns."),
     e(&[Lights], "{} %", Here, "Sets how bright the lights are. The dial does this too. Brighter lights empty the battery sooner."),
     e(&[Lights], "Slower", Here, "Makes the lights move more slowly."),

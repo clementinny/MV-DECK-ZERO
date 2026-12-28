@@ -5,7 +5,8 @@ use crate::lights::{Lights, Reason};
 use crate::model::{Action, LightsCommand as Cmd};
 use crate::theme::*;
 use egui::{pos2, vec2, Align2, Color32, Rect, Stroke, StrokeKind, Ui, UiBuilder};
-use mv_deck::protocol::lights::{colour, effect, milliamps, palette, Wish, SIDE, TOP};
+use mv_deck::protocol::lights::{colour, effect, milliamps, palette, Picture, Wish, SIDE, TOP};
+use std::time::Instant;
 
 const BRIGHTNESS: [i32; 5] = [10, 25, 40, 70, 100];
 
@@ -47,7 +48,7 @@ fn why(r: Reason) -> &'static str {
 }
 
 /// The deck from the front with its 48 lights, in the strip's order.
-fn deck(ui: &Ui, area: Rect, w: Wish, ms: u32) {
+fn deck(ui: &Ui, area: Rect, picture: &Picture) {
     let p = ui.painter();
     let size = vec2(268.0, 156.0);
     let scale = (area.width() / size.x).min(area.height() / size.y);
@@ -67,7 +68,6 @@ fn deck(ui: &Ui, area: Rect, w: Wish, ms: u32) {
         let c = body.center() + vec2(x, -20.0) * scale;
         p.circle_filled(c, 15.0 * scale, CARD_HI);
     }
-    let picture = w.picture(ms);
     let edge = body.shrink(5.0);
     for (k, c) in picture.iter().enumerate() {
         let along = |i: usize, n: usize| (i as f32 + 0.5) / n as f32;
@@ -143,13 +143,14 @@ pub fn show(
     let low = a.bottom() - 76.0;
     // Without a controller, what was chosen.
     let shown = if there { l.shown } else { chosen };
+    let start = l.playing(Instant::now());
     deck(
         ui,
         Rect::from_min_max(pos2(a.left(), a.top() + 30.0), pos2(a.right(), low - 14.0)),
-        shown,
-        ms,
+        &start.unwrap_or_else(|| shown.picture(ms)),
     );
     let text = match (there, l.reason) {
+        _ if start.is_some() => tr("What they do by themselves when the deck is switched on. Shown only here; the strip does not change."),
         (false, _) => {
             tr("No panel controller with lights is connected. This is only a picture of them.")
         }
@@ -194,6 +195,11 @@ pub fn show(
         if put(ui, grid(k, 3, y), text, chosen.effect == e) {
             act(Cmd::Effect(e));
         }
+    }
+    let r = grid(5, 3, y);
+    let mut u = ui.new_child(UiBuilder::new().max_rect(r));
+    if button(&mut u, tr("Show the start"), Tone::Normal, r.size()).clicked() {
+        act(Cmd::Start);
     }
     y += 2.0 * (TOUCH + 4.0) + 8.0;
     eyebrow(ui, pos2(a.left(), y), tr("COLOUR"), MUTED);

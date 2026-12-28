@@ -56,6 +56,19 @@ pub mod colour {
     pub const LAST: i32 = WHITE;
 }
 
+/// While the deck starts: two lights leave the middle of the top and meet in
+/// the middle of the bottom,
+pub const MEET_MS: u32 = 1_600;
+/// then the whole edge lights up once in magenta and fades,
+pub const GLOW_MS: u32 = 900;
+/// and one faint light goes round, this long for a round, until the
+/// computer is there.
+const ROUND_MS: u32 = 6_000;
+/// The lights go out one after another in this time.
+pub const CLOSING_MS: u32 = 600;
+/// In %, as [`Wish::brightness`]. Nobody has chosen one yet.
+const START_BRIGHTNESS: u32 = 40;
+
 /// Four colours, for four comets or for every fourth light.
 pub const fn palette(c: i32) -> [Rgb; 4] {
     match c {
@@ -163,15 +176,72 @@ impl Wish {
                 effect::BLINK => (k % 4, 0),
                 _ => (k % 4, 255),
             };
-            // The eye sees half the light as much more than half.
             let b = self.brightness.clamp(1, 100) as u32;
-            for (o, v) in light.iter_mut().zip(colours[c % 4]) {
-                *o = (u32::from(v) * level * b * b / (255 * 10_000)) as u8;
-            }
+            *light = shade(colours[c % 4], level, b);
         }
         limit(&mut out);
         out
     }
+}
+
+/// `level` from 0 to 255, `brightness` in %.
+fn shade(c: Rgb, level: u32, brightness: u32) -> Rgb {
+    // The eye sees half the light as much more than half.
+    c.map(|v| (u32::from(v) * level * brightness * brightness / (255 * 10_000)) as u8)
+}
+
+/// How many lights a place is away from the middle of the top, either way
+/// round: 0 to 24.
+const fn from_top(k: usize) -> u32 {
+    let d = (k + COUNT - TOP / 2) % COUNT;
+    (if d > COUNT / 2 { COUNT - d } else { d }) as u32
+}
+
+/// What the lights show by themselves while the deck starts, at a time in ms
+/// after they came on.
+pub fn opening(ms: u32) -> Picture {
+    const HALF: u32 = COUNT as u32 / 2 * 256;
+    let [cyan, magenta] = [colour::CYAN, colour::MAGENTA].map(|c| palette(c)[0]);
+    let mut out = [[0; 3]; COUNT];
+    for (k, light) in out.iter_mut().enumerate() {
+        let at = from_top(k) * 256;
+        let (c, level) = if ms < MEET_MS {
+            // A bright head; the way behind it stays lit.
+            let head = ms * (HALF + 256) / MEET_MS;
+            let level = match head.checked_sub(at) {
+                Some(behind) => 255u32.saturating_sub(behind * 195 / (6 * 256)).max(60),
+                None => 0,
+            };
+            (cyan, level)
+        } else if ms < MEET_MS + GLOW_MS {
+            let left = 255 - (ms - MEET_MS) * 255 / GLOW_MS;
+            (magenta, left * left / 255)
+        } else {
+            let ring = COUNT as u32 * 256;
+            let begun = (TOP / 2) as u32 * 256;
+            let t = (ms - MEET_MS - GLOW_MS) % ROUND_MS * ring / ROUND_MS + begun;
+            let behind = (t + ring - k as u32 * 256) % ring;
+            let level = 255u32.saturating_sub(behind * 255 / (6 * 256));
+            (cyan, level * level / 255 / 2)
+        };
+        *light = shade(c, level, START_BRIGHTNESS);
+    }
+    limit(&mut out);
+    out
+}
+
+/// The last picture going out from the bottom to the middle of the top.
+/// `None` once all is dark.
+pub fn closing(last: &Picture, ms: u32) -> Option<Picture> {
+    let left = CLOSING_MS.checked_sub(ms).filter(|left| *left > 0)?;
+    let reach = left * (COUNT as u32 / 2) / CLOSING_MS;
+    let mut out = *last;
+    for (k, light) in out.iter_mut().enumerate() {
+        if from_top(k) > reach {
+            *light = [0; 3];
+        }
+    }
+    Some(out)
 }
 
 /// Up to `top` and back down.
@@ -308,6 +378,53 @@ mod tests {
             assert_eq!(w.get(field), Some(2));
         }
         assert_eq!(w.get(0x20), None);
+    }
+
+    #[test]
+    fn the_start_meets_at_the_bottom_glows_once_and_waits() {
+        let lit = |p: &Picture| p.iter().filter(|c| **c != [0; 3]).count();
+        // The middle of the top first, the same on both sides.
+        assert!(opening(0)[7] != [0; 3] && lit(&opening(0)) == 1);
+        for ms in (0..MEET_MS).step_by(25) {
+            let p = opening(ms);
+            assert!((1..24).all(|d| p[(7 + d) % 48] == p[(7 + 48 - d) % 48]));
+            assert!(p.iter().all(|c| c[0] == 0), "only cyan at {ms}");
+        }
+        let half = opening(MEET_MS / 2);
+        assert!(half[31] == [0; 3] && (20..30).contains(&lit(&half)));
+        assert_eq!(lit(&opening(MEET_MS - 25)), COUNT);
+        // One glow, all alike, which only gets weaker: no flashing.
+        let glow: std::vec::Vec<_> = (0..GLOW_MS)
+            .step_by(25)
+            .map(|t| opening(MEET_MS + t))
+            .collect();
+        assert!(glow.iter().all(|p| p.iter().all(|c| *c == p[0])));
+        assert!(glow.windows(2).all(|w| w[0][0][0] >= w[1][0][0]));
+        // Then one faint light for as long as it takes.
+        for ms in [MEET_MS + GLOW_MS, 9_000, 59_999, u32::MAX] {
+            let p = opening(ms);
+            assert!((1..=6).contains(&lit(&p)), "{ms}");
+            assert!(milliamps(&p) < 60);
+        }
+        assert!((0..20_000)
+            .step_by(25)
+            .all(|ms| milliamps(&opening(ms)) < 300));
+    }
+
+    #[test]
+    fn they_go_out_from_the_bottom_to_the_top() {
+        let last = wish(effect::STEADY).picture(0);
+        assert_eq!(closing(&last, 0), Some(last));
+        let mut before = COUNT;
+        for ms in (0..CLOSING_MS).step_by(25) {
+            let p = closing(&last, ms).unwrap();
+            let lit = p.iter().filter(|c| **c != [0; 3]).count();
+            assert!(lit <= before && p[7] == last[7], "{ms}");
+            before = lit;
+        }
+        assert!(before < 5);
+        assert_eq!(closing(&last, CLOSING_MS), None);
+        assert_eq!(closing(&last, u32::MAX), None);
     }
 
     #[test]

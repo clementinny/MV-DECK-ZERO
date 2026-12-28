@@ -4221,6 +4221,11 @@ fn the_lights_follow_the_page_and_go_dark_for_the_battery() {
     h.state_mut().app.apply(Action::Show(View::Lights));
     h.run_steps(2);
     on_screen(&h, "NO CONTROLLER");
+    h.get_by_label("Show the start").click();
+    h.run_steps(2);
+    on_screen(&h, "What they do by themselves when the deck is switched on. Shown only here; the strip does not change.");
+    let chosen = h.state().prefs.settings.lights;
+    assert_eq!(chosen.effect, effect::OFF, "nothing is chosen by that");
     h.state_mut().live.log_root = None;
     h.state_mut().start_simulation();
     h.state_mut().app.apply(Action::Show(View::Lights));

@@ -3,7 +3,9 @@
 //! `protocol/src/lights.rs`, the same for the strip and for this screen.
 use crate::live::Live;
 use mv_deck::link::LinkState;
-use mv_deck::protocol::lights::{colour, effect, Wish};
+use mv_deck::protocol::lights::{
+    closing, colour, effect, opening, Picture, Wish, GLOW_MS, MEET_MS,
+};
 use mv_deck::protocol::{field::lights as f, subsystem::LIGHTS as SUB};
 use std::time::{Duration, Instant};
 
@@ -60,14 +62,39 @@ pub fn wanted(chosen: Wish, now: Now) -> (Wish, Option<Reason>) {
     }
 }
 
+/// The show of the start on this screen: the light that waits for the
+/// computer goes round for so long, then all go out.
+const WAIT_MS: u32 = 3_000;
+
+/// A picture of the show, or `None` when it is over.
+fn show(ms: u32) -> Option<Picture> {
+    let end = MEET_MS + GLOW_MS + WAIT_MS;
+    match ms.checked_sub(end) {
+        None => Some(opening(ms)),
+        Some(ms) => closing(&opening(end), ms),
+    }
+}
+
 #[derive(Default)]
 pub struct Lights {
     pub shown: Wish,
     pub reason: Option<Reason>,
     asked: Option<(Wish, Instant)>,
+    /// Since when this screen plays the show of the start.
+    played: Option<Instant>,
 }
 
 impl Lights {
+    /// Play what the lights do when the deck is switched on, here only.
+    pub fn play(&mut self, now: Instant) {
+        self.played = Some(now);
+    }
+
+    pub fn playing(&self, now: Instant) -> Option<Picture> {
+        let ms = now.saturating_duration_since(self.played?).as_millis();
+        show(u32::try_from(ms).ok()?)
+    }
+
     /// Tell the controller what it does not do yet.
     pub fn drive(&mut self, link: &mut Live, now: Instant) {
         if link.state() != Some(LinkState::Live) || link.source.is_recording() {
@@ -104,12 +131,26 @@ impl Lights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mv_deck::protocol::lights::CLOSING_MS;
 
     fn run() -> Wish {
         Wish {
             effect: effect::RUN,
             ..Wish::default()
         }
+    }
+
+    #[test]
+    fn the_show_is_played_once_from_its_beginning() {
+        let mut l = Lights::default();
+        let now = Instant::now();
+        assert_eq!(l.playing(now), None);
+        l.play(now);
+        let at = |ms| l.playing(now + Duration::from_millis(ms));
+        assert_eq!(at(0), Some(opening(0)));
+        assert_eq!(at(2_000), Some(opening(2_000)));
+        let end = u64::from(MEET_MS + GLOW_MS + WAIT_MS + CLOSING_MS);
+        assert!(at(end - 1).is_some() && at(end).is_none());
     }
 
     #[test]
