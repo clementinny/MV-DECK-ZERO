@@ -20,7 +20,7 @@ I am designing all of it: the electronics, the firmware of three microcontroller
 | **Firmware** | ESP32, RP2040 and ESP32-S3, in Rust without an operating system, over a binary protocol of my own |
 | **Hardware** | 4 four-layer boards in KiCad with 485 footprints, and a fifth one, optional, for RF |
 | **Quality** | more than 700 automated tests; every change is built for Linux on x86-64 and ARM64, for Windows and for all three microcontrollers |
-| **Stage** | design complete and in review. **No board has been made yet**, so nothing here is a measured result |
+| **Stage** | designed, with an independent review of the boards next. **None has been made yet**, so nothing here is a measured result |
 
 ## One screen for the whole bench
 
