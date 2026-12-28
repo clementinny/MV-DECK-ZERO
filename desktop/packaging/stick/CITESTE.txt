@@ -1,0 +1,20 @@
+MV-DECK ZERO - instalare de pe stick
+
+1. Copiaza TOT folderul pe un stick USB.
+2. Pune stickul in NanoPi si deschide un terminal in folderul de pe stick.
+3. Scrie:
+
+       sh install.sh
+
+   Iti cere parola de Linux si are nevoie de internet o singura data.
+4. Reporneste. Aplicatia porneste singura, pe tot ecranul.
+5. Deschide un terminal si scrie:  mv-deck-doctor
+   Trimite tot ce apare.
+
+Ce mai e aici:
+- mv-deck-panel.uf2           programul pentru RP2040-Zero. Tii apasat BOOT cand il
+                              bagi in USB si copiezi fisierul pe discul RPI-RP2.
+- mv-deck-sensor-merged.bin   programul pentru ESP32, la adresa 0x0, prima data.
+- mv-deck-camera-merged.bin   programul pentru camera ESP32-S3, la adresa 0x0.
+
+Daca ceva nu merge, poti rula install.sh din nou. Nu sterge nimic.

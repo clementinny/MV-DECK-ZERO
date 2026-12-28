@@ -21,36 +21,44 @@ Use the official FriendlyELEC **Ubuntu 24.04 LXQt desktop** image for the RK3576
 
 **Good:** the LXQt desktop appears and the touch screen moves the pointer. **If not:** send a photo of the screen.
 
-## 2. Download the files
+## 2. Install everything from a stick
 
-Every CI run on GitHub publishes ready-made files. Open the repository, then **Actions → Design checks → the latest green run**, and download from **Artifacts**:
-
-| Artifact | Contains | For |
-| --- | --- | --- |
-| `mv-deck-arm64` | `mv-deck_<version>_arm64.deb` | the NanoPi |
-| `mv-deck-panel-uf2` | `mv-deck-panel.uf2` | the RP2040 panel controller |
-| `mv-deck-sensor-esp32` | `mv-deck-sensor-merged.bin` for the first programming, `mv-deck-sensor.bin` for later ones, `mv-deck-sensor.elf` | the ESP32 |
-| `mv-deck-amd64` | the same package for an x86-64 Linux PC | optional |
-
-Each artifact downloads as a `.zip`; unzip it first.
-
-## 3. Install the package
-
-Copy the `.deb` to the board, for example on a USB stick, and install it from a terminal:
+Every CI run on GitHub publishes one folder with everything in it. Open the repository, then **Actions → Design checks → the latest green run**, and download **`mv-deck-stick`** from **Artifacts**. Unzip it onto a USB stick. On the NanoPi, open a terminal in the folder `MV-DECK-ZERO` on the stick:
 
 ```bash
-sudo apt install ./mv-deck_0.1.0_arm64.deb
+sh install.sh
 ```
 
-`apt` pulls in the few libraries the package needs.
+It asks for your password and needs a network once. It checks the files, installs the package, and then runs `mv-deck-setup`, which
 
-**What it installs:**
+- puts you into the groups `dialout` for the controllers and `video` for the camera;
+- sets the time zone, Europe/Bucharest unless you add `--timezone`;
+- leaves the RTL-SDR to MV-DECK ZERO instead of the television driver;
+- looks for `/dev/ttyS6`, the link to the ESP32, and frees it from a login console;
+- starts MV-DECK ZERO full screen at login. `sudo mv-deck-setup --no-autostart` leaves that out, and Settings changes it later.
+
+**Good:** the last line says NEXT. Restart once. **If not:** send everything it wrote. Both programs can be run again; they only do what is still missing. `sudo mv-deck-setup --dry-run` says what is missing and changes nothing.
+
+The installer is tried on a clean Ubuntu 24.04 with every change, on a PC. It has not run on a NanoPi yet.
+
+## 3. What is in it
+
+| File | What it is |
+| --- | --- |
+| `mv-deck_<version>_arm64.deb` | the application and its tools |
+| `mv-deck-panel.uf2` | the program of the RP2040 panel controller, step 7 |
+| `mv-deck-sensor-merged.bin` | the program of the ESP32 for the first time, step 9 |
+| `mv-deck-camera-merged.bin` | the program of the ESP32-S3 camera |
+
+The package holds:
 - `mv-deck`: the application, also listed in the menu as **MV-DECK ZERO**;
 - `mv-deck-doctor`: read-only checks of the board for MV-DECK ZERO (step 5);
+- `mv-deck-setup`: the preparation above;
 - `mv-deck-linkmon`: decodes a controller link on the terminal;
 - `mv-deck-simstream`: a synthetic stream for tests without hardware;
-- the menu entry, the icon and the autostart entry that Settings can switch on;
 - the programs of the two controllers that belong to this version, in `/usr/share/mv-deck/firmware`. **Modules → Programs** installs them once the controllers have been programmed for the first time (steps 7 and 9).
+
+For an x86-64 Linux PC, take the artifact `mv-deck-amd64` and install it with `sudo apt install ./mv-deck_*_amd64.deb`.
 
 ## Wi-Fi and Bluetooth
 
@@ -58,19 +66,7 @@ The M.2 module is sold as "AC200". FriendlyELEC lists the RTL8822CS as its SDIO 
 
 ## 4. Serial port access
 
-Serial ports belong to the `dialout` group. Add your user once, then log out and back in:
-
-```bash
-sudo usermod -aG dialout $USER
-```
-
-Without this, MV-DECK ZERO shows **HARDWARE · NO PORT** with a hint about `dialout`.
-
-A camera needs the group `video`. Most systems give it to the person at the screen by themselves; if the Camera page says that Linux does not let it read the camera:
-
-```bash
-sudo usermod -aG video $USER
-```
+`mv-deck-setup` has done this. If MV-DECK ZERO shows **HARDWARE · NO PORT** with a hint about `dialout`, or the Camera page says that Linux does not let it read the camera, restart once: groups count only from the next login. Then run `sudo mv-deck-setup` again.
 
 ## The screen's brightness
 
@@ -107,7 +103,6 @@ It checks the system, the display session, the GPU, memory, temperature, `dialou
 3. Check that the GPU draws it, not the processor:
 
    ```bash
-   sudo apt install mesa-utils
    glxinfo -B | grep -i renderer
    ```
 
@@ -163,7 +158,7 @@ HELLO, then a HEARTBEAT every 0.5 s, LOG lines naming the INA226 and the VL53L0X
 
 ## Time without a network
 
-Set the time zone once; the clocks themselves keep UTC:
+Step 2 has set the time zone. To change it; the clocks themselves keep UTC:
 
 ```bash
 sudo timedatectl set-timezone Europe/Bucharest
@@ -191,12 +186,7 @@ This is check B8. **Send:** the multimeter reading, the app's reading before and
 
 ## 11. RTL-SDR receiver (optional)
 
-```bash
-sudo apt install librtlsdr2
-echo 'blacklist dvb_usb_rtl28xxu' | sudo tee /etc/modprobe.d/rtl-sdr.conf
-```
-
-Unplug and replug the receiver, run `mv-deck-doctor` (the `rtl-sdr` lines should be OK), then open **Spectrum → RTL-SDR**. For the FM radio, `sudo apt install pulseaudio-utils`, open **FM radio → RTL-SDR → Listen** and press **Search**. **Send:** a photo of the spectrum at 433.92 MHz and the receiver name shown in the badge.
+Its library and setting are in place after step 2. Plug the receiver in, run `mv-deck-doctor` (the `rtl-sdr` lines should be OK), then open **Spectrum → RTL-SDR**. For the FM radio, `sudo apt install pulseaudio-utils`, open **FM radio → RTL-SDR → Listen** and press **Search**. **Send:** a photo of the spectrum at 433.92 MHz and the receiver name shown in the badge.
 
 ## 12. Language and recordings
 

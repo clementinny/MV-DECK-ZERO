@@ -251,7 +251,7 @@ jobs:
           done
       - uses: actions/download-artifact@v4
         with:
-          pattern: mv-deck-{panel-uf2,sensor-esp32}
+          pattern: mv-deck-{panel-uf2,sensor-esp32,camera-esp32s3}
           path: firmware-files
           merge-multiple: true
       - name: Debian packages
@@ -259,6 +259,18 @@ jobs:
           desktop/packaging/build-deb.sh amd64 desktop/target/x86_64-unknown-linux-gnu/release rust/target/x86_64-unknown-linux-gnu/release dist firmware-files
           desktop/packaging/build-deb.sh arm64 desktop/target/aarch64-unknown-linux-gnu/release rust/target/aarch64-unknown-linux-gnu/release dist firmware-files
           dpkg-deb --info dist/mv-deck_*_arm64.deb
+      - name: Folder for the first start of the deck
+        run: |
+          mkdir stick-debs
+          cp dist/mv-deck_*_arm64.deb stick-debs/
+          desktop/packaging/build-stick.sh stick-debs firmware-files stick
+          unzip -l stick/mv-deck-stick.zip | grep -q camera-merged.bin
+      - name: The installer on a clean Ubuntu
+        run: |
+          mkdir pc-debs
+          cp dist/mv-deck_*_amd64.deb pc-debs/
+          desktop/packaging/build-stick.sh pc-debs firmware-files pc-stick
+          docker run --rm -v "$PWD/pc-stick:/stick:ro" -v "$PWD/desktop/packaging:/packaging:ro" ubuntu:24.04 bash /packaging/stick/test.sh
       - name: Install and smoke-test the amd64 package
         run: |
           set -o pipefail
@@ -279,3 +291,7 @@ jobs:
         with:
           name: mv-deck-amd64
           path: dist/mv-deck_*_amd64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mv-deck-stick
+          path: stick/mv-deck-stick.zip
