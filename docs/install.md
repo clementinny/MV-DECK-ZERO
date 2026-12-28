@@ -39,7 +39,7 @@ It asks for your password and needs a network once. It checks the files, install
 
 **Good:** the last line says NEXT. Restart once. **If not:** send everything it wrote. Both programs can be run again; they only do what is still missing. `sudo mv-deck-setup --dry-run` says what is missing and changes nothing.
 
-The installer is tried on a clean Ubuntu 24.04 with every change, on a PC. It has not run on a NanoPi yet.
+The installer is tried on a clean Ubuntu 24.04 with every change, on a PC, and the programs are built on the same system: built on a newer one, they would not start here. It has not run on a NanoPi yet.
 
 ## 3. What is in it
 

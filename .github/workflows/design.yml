@@ -231,7 +231,9 @@ jobs:
 
   package:
     needs: [firmware-rp2040, firmware-esp32]
-    runs-on: ubuntu-latest
+    # The system of the deck. A newer one links against a newer C library,
+    # and then the application does not start on the deck.
+    runs-on: ubuntu-24.04
     env:
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
     steps:
@@ -259,6 +261,15 @@ jobs:
           desktop/packaging/build-deb.sh amd64 desktop/target/x86_64-unknown-linux-gnu/release rust/target/x86_64-unknown-linux-gnu/release dist firmware-files
           desktop/packaging/build-deb.sh arm64 desktop/target/aarch64-unknown-linux-gnu/release rust/target/aarch64-unknown-linux-gnu/release dist firmware-files
           dpkg-deb --info dist/mv-deck_*_arm64.deb
+      - name: The C library of the deck is new enough for every program
+        run: |
+          for target in x86_64 aarch64; do
+            for program in desktop/target/$target-unknown-linux-gnu/release/mv-deck rust/target/$target-unknown-linux-gnu/release/{linkmon,simstream,doctor,clock}; do
+              needs=$(aarch64-linux-gnu-objdump -T "$program" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+              echo "$program $needs"
+              test "$(printf '%s\n' "$needs" GLIBC_2.39 | sort -V | tail -n 1)" = GLIBC_2.39
+            done
+          done
       - name: Folder for the first start of the deck
         run: |
           mkdir stick-debs
