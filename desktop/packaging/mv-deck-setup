@@ -1,0 +1,117 @@
+#!/bin/sh
+# Prepare a freshly installed Linux for MV-DECK ZERO, in one go.
+#
+#   sudo mv-deck-setup [--user NAME] [--timezone AREA/CITY] [--no-autostart] [--dry-run]
+#
+# Safe to run again: it only does what is still missing, and says what it did.
+# It never removes anything and never touches the controllers.
+set -eu
+
+user=${SUDO_USER:-}
+zone=
+autostart=yes
+dry=
+while [ $# -gt 0 ]; do
+    case $1 in
+    --user) user=${2:?--user needs a name}; shift ;;
+    --timezone) zone=${2:?--timezone needs a zone, such as Europe/Bucharest}; shift ;;
+    --no-autostart) autostart=no ;;
+    --dry-run) dry=yes ;;
+    -h | --help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) echo "mv-deck-setup: unknown option $1. See mv-deck-setup --help" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+say() { printf '%-5s %s\n' "$1" "$2"; }
+fail() { say STOP "$1" >&2; exit 1; }
+
+[ -n "$dry" ] || [ "$(id -u)" = 0 ] || fail "Run it with sudo."
+[ -n "$user" ] && [ "$user" != root ] || fail "Say who uses the deck: --user NAME"
+entry=$(getent passwd "$user") || fail "There is no user $user."
+home=$(echo "$entry" | cut -d: -f6)
+[ -z "$zone" ] || [ -e "/usr/share/zoneinfo/$zone" ] || fail "There is no time zone $zone."
+
+# do_it TEXT COMMAND...: carries out one change, or only names it.
+changed=0
+do_it() {
+    what=$1
+    shift
+    if [ -n "$dry" ]; then
+        say WOULD "$what"
+    elif "$@"; then
+        say DONE "$what"
+        changed=$((changed + 1))
+    else
+        say FAIL "$what"
+        failed=yes
+    fi
+}
+failed=
+
+# 1. The controllers and the camera belong to these groups.
+new_groups=
+for group in dialout video plugdev; do
+    getent group "$group" >/dev/null || continue
+    if id -nG "$user" | tr ' ' '\n' | grep -qx "$group"; then
+        say OK "$user is in the group $group"
+    else
+        do_it "$user joins the group $group" usermod -aG "$group" "$user"
+        new_groups=yes
+    fi
+done
+
+# 2. The clock of the deck keeps UTC, people want their own time.
+if [ -n "$zone" ]; then
+    if [ "$(readlink -f /etc/localtime 2>/dev/null)" = "$(readlink -f "/usr/share/zoneinfo/$zone")" ]; then
+        say OK "Time zone $zone"
+    else
+        do_it "Time zone $zone" ln -sfn "/usr/share/zoneinfo/$zone" /etc/localtime
+    fi
+fi
+
+# 3. Linux takes an RTL-SDR for a television receiver unless told not to.
+conf=/etc/modprobe.d/mv-deck-rtl-sdr.conf
+write_blacklist() {
+    printf '# Written by mv-deck-setup: leave the RTL-SDR to MV-DECK ZERO.\nblacklist dvb_usb_rtl28xxu\n' >"$conf"
+}
+if grep -qsE '^blacklist +dvb_usb_rtl28xxu' /etc/modprobe.d/*.conf; then
+    say OK "The RTL-SDR is left to MV-DECK ZERO"
+else
+    do_it "The RTL-SDR is left to MV-DECK ZERO" write_blacklist
+fi
+
+# 4. The link to the ESP32 must not be a login console as well.
+port=ttyS6
+if [ -e "/dev/$port" ]; then
+    say OK "Serial port /dev/$port is there"
+    if grep -qs "console=$port" /proc/cmdline; then
+        say LOOK "Linux writes its start messages to /dev/$port. Take console=$port out of the boot options"
+    fi
+    if command -v systemctl >/dev/null && systemctl is-active --quiet "serial-getty@$port" 2>/dev/null; then
+        do_it "No login console on /dev/$port" systemctl disable --now "serial-getty@$port"
+    fi
+else
+    say LOOK "No /dev/$port. On the NanoPi R76S it is the link to the ESP32; on another computer that is normal"
+fi
+
+# 5. The deck starts into its application. Written as the user, never as root,
+#    because this folder is theirs.
+own=$home/.config/autostart/mv-deck.desktop
+if [ "$autostart" = yes ]; then
+    if [ -e "$own" ]; then
+        say OK "MV-DECK ZERO starts by itself at login"
+    else
+        do_it "MV-DECK ZERO starts by itself at login" runuser -u "$user" -- \
+            install -D -m 0644 /usr/share/mv-deck/mv-deck-autostart.desktop "$own"
+    fi
+fi
+
+[ -z "$failed" ] || fail "Something above did not work. The rest was done."
+if [ -n "$dry" ]; then
+    say OK "Nothing was changed"
+elif [ -n "$new_groups" ]; then
+    say NEXT "Restart the computer once. Then open MV-DECK ZERO, or run mv-deck-doctor"
+else
+    say NEXT "Ready. Open MV-DECK ZERO, or run mv-deck-doctor"
+fi
