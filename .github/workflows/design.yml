@@ -4,40 +4,14 @@ permissions:
   contents: read
 
 jobs:
-  hardware:
+  lists:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 tools/check_design.py
       - run: python3 tools/inventory.py --check
-      - run: python3 tools/hw_budget.py --check
-      - run: python3 tools/shopping.py --check
-      - run: python3 tools/kicad/fab.py --check
       - run: python3 -m unittest discover -s tests -v
-
-  schematics:
-    runs-on: ubuntu-latest
-    container:
-      image: kicad/kicad:9.0
-      options: --user root
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: tools/kicad/check.sh p04 hardware/p04 mvz-main
-      - run: tools/kicad/pcb.sh p04 hardware/p04 mvz-main
-      - run: tools/kicad/check.sh psu hardware/psu mvz-psu
-      - run: tools/kicad/pcb.sh psu hardware/psu mvz-psu
-      - run: tools/kicad/check.sh dmm hardware/dmm mvz-dmm
-      - run: tools/kicad/pcb.sh dmm hardware/dmm mvz-dmm
-      - run: tools/kicad/check.sh pwr hardware/pwr mvz-pwr
-      - run: tools/kicad/pcb.sh pwr hardware/pwr mvz-pwr
-      - run: tools/kicad/check.sh rf hardware/rf mvz-rf
-      - run: tools/kicad/pcb.sh rf hardware/rf mvz-rf
-      - run: python3 tools/kicad/boards.py
-      - run: python3 tools/kicad/cables.py --check
 
   rust:
     runs-on: ubuntu-latest

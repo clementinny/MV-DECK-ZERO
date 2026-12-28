@@ -3,7 +3,7 @@
 The central page for the whole device. Start here, then follow the links.
 
 - **What exists and what does not:** [feature inventory](inventory.md), generated from [`inventory.csv`](inventory.csv), checked in CI and read by the app.
-- **Hardware as drawn:** [design.md](design.md), [pinmap.csv](../hardware/pinmap.csv) for revision P03. **The next revision is drawn in KiCad:** [hardware/README.md](hardware/README.md), with the [main board P04](hardware/p04.md) first. The software side designs it, and Codex reviews it independently.
+- **Hardware as drawn:** design.md, pinmap.csv for revision P03. **The next revision is drawn in KiCad:** hardware/README.md, with the main board P04 first. The software side designs it, and Codex reviews it independently.
 - **Links and messages:** [protocol.md](protocol.md). **Firmware and bench checks:** [firmware.md](firmware.md). **Evidence for each software feature:** [software-status.md](software-status.md).
 
 **State on 22 December 2026.** The Linux software and both controller firmwares are built and tested off the board. **Nothing is hardware validated yet**: no board has been powered with this software.
@@ -40,12 +40,12 @@ Taken on 22 December 2026, in two rounds. They settle the direction. **Nothing b
 | HW-13 | MCP23017 at 0x21 for slow control lines; a **TCA9535** at 0x22 behind the isolator | Contacts: proposed below |
 | HW-14 | Multimeter ranges: ±12 V DC; 6 V RMS AC, sine, 50/60 Hz; 500 mA DC; up to 1 MΩ; 100 nF to 1000 µF; diode test at 1 mA; continuity below 30 Ω. AC through the ADS1115 with RMS in software. Never 230 V | The analogue circuits |
 | HW-15 | Isolated multimeter: ISO1640 and an isolated DC/DC supply. Side 1 on the multimeter, side 2 towards the TCA9548A, both at 3.3 V, 100 kHz at first | Pull-ups, creepage and an insulation test |
-| HW-18 | Battery: two packs side by side, [how](hardware/power.md#two-packs). Each is a Great Power ICR18650, 2S2P, 7.4 V, 3600 mAh, 26.64 Wh, made on 20 July 2023 | Real capacity, resistance, BMS limits, charger, gauge |
+| HW-18 | Battery: two packs side by side, how. Each is a Great Power ICR18650, 2S2P, 7.4 V, 3600 mAh, 26.64 Wh, made on 20 July 2023 | Real capacity, resistance, BMS limits, charger, gauge |
 | HW-19 | Wi-Fi 5 and Bluetooth 5.0 on the M.2 SDIO module "AC200". FriendlyELEC's wiki names one supported SDIO module, the **RTL8822CS** | Read the chip on the board |
 | HW-20 | NanoPi R76S with 4 GB RAM and 64 GB eMMC | |
 | HW-21 | The Core1262-HF needs RXEN and TXEN, so **GPIO26 is not free**. The module's switch takes one line high to receive and the other to transmit, its TCXO runs at 1.8 V, and DIO2 goes to a module pin only | |
 | HW-24 | The camera stays: the ESP32-S3-CAM takes no pins. It hangs on a second small hub in the main hub's fourth port, beside three free ports. The Camera application is written and takes any USB camera (B40). The module's own program is written and recognises its image sensor by itself, out of three (B42) | Nothing |
-| HW-30 | ADF4351: LE, CE and lock detect through the expander at 0x21, a pull-down on CE, SPI shared one transfer at a time | Contacts: below; the `rf-generator` firmware uses them. The board has a 25 MHz oscillator and a 5 V input, read from photos; [wiring](hardware/rf.md#the-adf4351-board) |
+| HW-30 | ADF4351: LE, CE and lock detect through the expander at 0x21, a pull-down on CE, SPI shared one transfer at a time | Contacts: below; the `rf-generator` firmware uses them. The board has a 25 MHz oscillator and a 5 V input, read from photos; wiring |
 | HW-31 | 20 and 30 dB attenuators and a 50 Ω terminator are being bought. The amplifier stays, with a bypass. The −20 dBm limit applies to the estimated level at the SDR's input, after attenuation, and does not replace physical protection | |
 
 ### Problems found, and how each is settled
@@ -61,7 +61,7 @@ The software side settled these from data sheets and published working examples.
 
 ### Proposed contacts of the expander at 0x21
 
-Drawn in [revision P04](hardware/p04.md), which adds the remaining contacts. The `dc-supply` firmware uses GPA0 to GPA3 and the `rf-generator` firmware GPA4 to GPA6, both untested on hardware. GPB7 switches the deck off. Contacts GPA7 and GPB7 are left out as inputs, because the current MCP23017 data sheet allows them only as outputs.
+Drawn in revision P04, which adds the remaining contacts. The `dc-supply` firmware uses GPA0 to GPA3 and the `rf-generator` firmware GPA4 to GPA6, both untested on hardware. GPB7 switches the deck off. Contacts GPA7 and GPB7 are left out as inputs, because the current MCP23017 data sheet allows them only as outputs.
 
 | Contact | Direction | Line | At rest |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ From the TPS3851 data sheet, calculated and not measured. With a capacitor on CW
 
 ### Remaining RF limits
 
-- At worst, +5 dBm with the amplifier gives +25 dBm. Both attenuators in series, 50 dB, bring that to −25 dBm, inside the limit. Either one alone does not. The attenuator after the amplifier must be rated for at least 0.5 W. [MVZ-RF](hardware/rf.md) now has 10 dB behind the amplifier and a 20 dB guard for the receiver.
+- At worst, +5 dBm with the amplifier gives +25 dBm. Both attenuators in series, 50 dB, bring that to −25 dBm, inside the limit. Either one alone does not. The attenuator after the amplifier must be rated for at least 0.5 W. MVZ-RF now has 10 dB behind the amplifier and a 20 dB guard for the receiver.
 - Below 2200 MHz the generator's output comes from a divider and has strong harmonics. It is for cables only.
 
 ### I²C addresses
@@ -113,7 +113,7 @@ The INA226 reads its bus voltage in 1.25 mV steps and only above ground. Negativ
 
 ### Remaining differences from the drawings
 
-Revision P03 shows none of the new parts. [P04](hardware/p04.md) draws the main board with them, [MVZ-PSU A3](hardware/psu.md) the supply and [MVZ-DMM A2](hardware/dmm.md) the multimeter. [MVZ-PWR A2](hardware/pwr.md) draws the battery, the charger and the 5 V rails. All of them wait for review, and their functions stay in the simulator.
+Revision P03 shows none of the new parts. P04 draws the main board with them, MVZ-PSU A3 the supply and MVZ-DMM A2 the multimeter. MVZ-PWR A2 draws the battery, the charger and the 5 V rails. All of them wait for review, and their functions stay in the simulator.
 
 ## What can be done before the parts arrive
 
@@ -176,7 +176,7 @@ M16 needs no decision and can start now.
 
 ## Hardware items still open
 
-The schematics settle these stage by stage: [stages and state](hardware/README.md). HW-22, HW-23 and HW-25 have an answer in [P04](hardware/p04.md), waiting for the independent review.
+The schematics settle these stage by stage: stages and state. HW-22, HW-23 and HW-25 have an answer in P04, waiting for the independent review.
 
 HW-01 to HW-10 are in [software-status.md](software-status.md#for-codex). Where a default is given, software goes ahead with it and only an objection is needed.
 

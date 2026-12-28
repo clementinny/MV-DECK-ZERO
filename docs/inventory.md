@@ -175,5 +175,5 @@ The one list of what the project does and will do. [Architecture, milestones and
 | ID | Feature | Status | Milestone | Waits for | Bench check | Where | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ENC-UI | Graphite interface where colour only marks state | IMPLEMENTED | UI |  |  | [theme.rs](../desktop/src/theme.rs) |  |
-| ENC-CASE | 3D-printed enclosure in the same graphite and bone | PLANNED | hardware | HW-28 |  | [concept.png](../docs/concept.png) | A concept render exists |
+| ENC-CASE | 3D-printed enclosure in the same graphite and bone | PLANNED | hardware | HW-28 |  | [cover.jpg](../docs/cover.jpg) | A concept render exists |
 | ENC-LED | Status light in the three state colours | OPTIONAL | hardware | HW-13, HW-28 |  |  | No free controller pin for it today |

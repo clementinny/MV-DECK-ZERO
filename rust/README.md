@@ -67,7 +67,7 @@ cargo run --quiet --bin runtime -- 26.64 0.85 5:1:0.90 3.3:0.5:0.85
 
 The first two numbers are nominal watt-hours and the usable fraction. Each additional argument gives volts, average amps and conversion efficiency for one independent output rail, separated by colons. Sum the input watts for each rail and divide usable watt-hours by that total.
 
-The illustrative inputs above deliver 6.65 W and draw about 7.50 W, for an estimated 3.02 hours. Actual loads and regulator efficiencies remain unmeasured. Count downstream devices once. See [power planning](../docs/power.md) for the measurement procedure.
+The illustrative inputs above deliver 6.65 W and draw about 7.50 W, for an estimated 3.02 hours. Actual loads and regulator efficiencies remain unmeasured. Count downstream devices once. See power planning for the measurement procedure.
 
 ## Watch a controller link
 

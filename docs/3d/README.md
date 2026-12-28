@@ -17,6 +17,6 @@ npx esbuild viewer.js --bundle --minify --format=iife --target=es2022 --legal-co
 
 To look at it, serve `docs`: `python3 -m http.server --directory docs`.
 
-The same outside, in one colour, is [`mv-deck-zero.stl`](../../hardware/mechanics/mv-deck-zero.stl), which GitHub shows by itself. **Do not print it:** the sizes of most parts are estimates until they have been measured.
+The sizes of most parts are estimates until they have been measured.
 
 three.js is under the [MIT license](https://github.com/mrdoob/three.js/blob/dev/LICENSE), copyright © 2010-2026 three.js authors.

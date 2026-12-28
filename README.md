@@ -2,7 +2,7 @@
 
 [<img src="docs/cover.jpg" width="100%" alt="MV-DECK ZERO, a handheld Linux lab for connected devices: a dark handheld with a 7 inch screen, joystick, dial, antennas and coloured lights. Render of the design model.">](https://clementinny.github.io/MV-DECK-ZERO/)
 
-[**Turn it around in 3D**](https://clementinny.github.io/MV-DECK-ZERO/)　·　[**Applications**](desktop/)　·　[**Boards**](docs/hardware/README.md)　·　[**Firmware**](docs/firmware.md)　·　[**Checks**](https://github.com/clementinny/MV-DECK-ZERO/actions/workflows/design.yml)
+[**Turn it around in 3D**](https://clementinny.github.io/MV-DECK-ZERO/)　·　[**Applications**](desktop/)　·　[**Boards**](docs/hardware/README.md)　·　[**Firmware**](docs/firmware.md)　·　[**Get in touch**](https://github.com/clementinny/MV-DECK-ZERO/issues/new?template=contact.yml)
 
 </div>
 
@@ -19,7 +19,8 @@ I am designing all of it: the electronics, the firmware of three microcontroller
 | **Software** | about 89,000 lines of Rust with its tests, 34 applications in one interface, in English and Romanian |
 | **Firmware** | ESP32, RP2040 and ESP32-S3, in Rust without an operating system, over a binary protocol of my own |
 | **Hardware** | 4 four-layer boards in KiCad with 485 footprints, and a fifth one, optional, for RF |
-| **Quality** | more than 700 automated tests; every change is built for Linux on x86-64 and ARM64, for Windows and for all three microcontrollers |
+| **Size** | 178 commits; 591,508 lines added and 117,428 removed in the complete project, generated board files included |
+| **Quality** | more than 700 automated tests; every change is built for Linux on x86-64 and ARM64, for Windows and for [all three microcontrollers](https://github.com/clementinny/MV-DECK-ZERO/actions/workflows/design.yml) |
 | **Stage** | designed, with an independent review of the boards next. **None has been made yet**, so nothing here is a measured result |
 
 ## One screen for the whole bench
@@ -40,16 +41,18 @@ Every application runs today against a simulated deck that speaks the same proto
 
 [![The case from behind and with its front removed. Render of the design model.](docs/case.jpg)](https://clementinny.github.io/MV-DECK-ZERO/)
 
-<div align="center"><a href="https://clementinny.github.io/MV-DECK-ZERO/"><b>Open the model: turn it, look inside, take it apart</b></a> · <a href="hardware/mechanics/mv-deck-zero.stl">or see its outside here on GitHub</a></div>
+<div align="center"><a href="https://clementinny.github.io/MV-DECK-ZERO/"><b>Open the model: turn it, look inside, take it apart</b></a></div>
 
 ![Renders of the four boards: MVZ-MAIN, MVZ-PWR, MVZ-PSU and MVZ-DMM](docs/boards.jpg)
 
 | Board | What it does |
 | --- | --- |
-| [**MVZ-MAIN**](docs/hardware/p04.md) | ESP32 and RP2040, eight-way I²C multiplexer, CAN, RS485 and RS232 with protection, switched supplies for every group of modules |
-| [**MVZ-PWR**](docs/hardware/pwr.md) | Two-cell battery with USB-C charging from up to 15 V, battery meter, power latch, 5 V and 3.3 V rails |
-| [**MVZ-PSU**](docs/hardware/psu.md) | 1 to 12 V at up to 1 A from a buck-boost converter, with an independent circuit that cuts the output off |
-| [**MVZ-DMM**](docs/hardware/dmm.md) | Multimeter behind a galvanic barrier: voltage, current, resistance, diodes, capacitance |
+| **MVZ-MAIN** | ESP32 and RP2040, eight-way I²C multiplexer, CAN, RS485 and RS232 with protection, switched supplies for every group of modules |
+| **MVZ-PWR** | Two-cell battery with USB-C charging from up to 15 V, battery meter, power latch, 5 V and 3.3 V rails |
+| **MVZ-PSU** | 1 to 12 V at up to 1 A from a buck-boost converter, with an independent circuit that cuts the output off |
+| **MVZ-DMM** | Multimeter behind a galvanic barrier: voltage, current, resistance, diodes, capacitance |
+
+The KiCad files are not in this repository. [Ask me about them](https://github.com/clementinny/MV-DECK-ZERO/issues/new?template=contact.yml).
 
 ```mermaid
 flowchart LR
@@ -69,7 +72,7 @@ flowchart LR
 - **One protocol, one implementation.** The ESP32, the RP2040 and Linux link the same `no_std` crate, so both ends of the wire cannot disagree. It frames with COBS, checks with CRC, counts losses and survives restarts. [Specification](docs/protocol.md) · [Code](protocol/)
 - **Firmware updates that can go back.** A new program has to prove itself or the old one returns. CI plays this through in an emulator, with a damaged file as well. [How](docs/firmware.md#two-places-for-the-program)
 - **A million rows in constant memory.** The replay tool peaks at 1,192 KiB for 1,000,000 rows and at 1,184 KiB for 1,000. [Reproduce it](rust/#memory-experiment)
-- **Hardware checked by programs.** Part values, power budget, cable lists, shopping list and the room in the case are computed and compared in CI. The case check refuses a part that has no place. [Tools](tools/) · [Problems found so far](docs/hardware/problems.md)
+- **Hardware checked by programs.** Part values, power budget, cable lists, shopping list and the room in the case are computed and compared in CI. The case check refuses a part that has no place.
 - **Honest data.** A missing sample is never drawn as zero, simulated values are always marked, and every correction keeps the raw value. [What is proven and what is not](docs/software-status.md)
 
 ## Try it
@@ -93,16 +96,24 @@ The first question of the project, four missing messages and the voltage dip bef
 Of 106 planned features, 95 are written, 4 run on the simulator only, 2 are planned and 5 are optional. **Written does not mean measured:** the [bench checklist](docs/firmware.md#bench-checklist) has 42 checks that wait for the boards.
 
 1. Independent review of the schematics and boards
-2. First boards, brought up [step by step](docs/hardware/bring-up.md)
+2. First boards, brought up step by step
 3. Bench checks, then the case around measured parts
 4. A real sensor fault, caught in the field
 
-[Feature list](docs/inventory.md) · [Architecture and decisions](docs/architecture.md) · [Security](docs/security.md) · [First schematics](docs/design.md)
+[Feature list](docs/inventory.md) · [Architecture and decisions](docs/architecture.md) · [Security](docs/security.md)
+
+## Get in touch
+
+Are you building something similar, or do you want one of these functions in your own project? **[Write to me](https://github.com/clementinny/MV-DECK-ZERO/issues/new?template=contact.yml).** I like talking to people who work in this field, sharing ideas and helping where I can, and I answer quickly.
+
+About 96% of the code is here, with its real history. The board files, the parts and cable lists and the programs that draw the boards are kept apart: they have not been reviewed or built yet, so I would rather go through them with you than have someone order them unseen. Tell me what you are working on and we take it from there.
 
 ## How I work on it
+
+MV-DECK ZERO is an original design: the idea, the architecture, the boards, the protocol, the interface and the case were made for this project. The libraries and the few pieces that come from others are [named here](LICENSE.md#from-others).
 
 I set the goals and requirements, choose and source the parts and take the design decisions. Much of the code and the KiCad generators is written with AI coding agents (Claude Code, with Codex as reviewer), under rules that I keep strict: small pull requests, tests for everything, no invented measurements, no board ordered before an independent review. The commits show who wrote what.
 
 ---
 
-**Vasile Miron** · independent engineering project · since December 2026
+**Vasile Miron** · independent engineering project · since December 2026 · [© All rights reserved](LICENSE.md)

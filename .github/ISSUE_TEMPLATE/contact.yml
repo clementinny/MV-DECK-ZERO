@@ -1,0 +1,31 @@
+name: Get in touch
+description: Ask about the project, a function or the board files
+title: "Hello: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for writing. I answer quickly.
+        **This message is public.** Please leave out private details such as phone numbers and addresses.
+  - type: textarea
+    id: building
+    attributes:
+      label: What are you working on?
+      placeholder: A few words about your project or idea
+    validations:
+      required: true
+  - type: dropdown
+    id: about
+    attributes:
+      label: What interests you?
+      multiple: true
+      options:
+        - The board files
+        - One of the functions
+        - Building something similar
+        - Sharing ideas
+        - Something else
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?

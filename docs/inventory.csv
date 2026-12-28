@@ -103,5 +103,5 @@ SW-CALBOOK,Software,Calibration history with date and reference instrument,IMPLE
 SW-LOCK,Software,Screen lock with a PIN,IMPLEMENTED,M9,,,rust/lock.rs desktop/src/lock.rs desktop/src/ui/lock.rs docs/security.md,"Keeps others from using the deck; no encryption"
 SW-REFLASH,Software,Controllers updated from the deck itself,IMPLEMENTED,later,,B37,tools/esp32_update_test.py,The ESP32 goes back by itself when a program fails. Tried in an emulator only
 ENC-UI,Enclosure and look,Graphite interface where colour only marks state,IMPLEMENTED,UI,,,desktop/src/theme.rs,
-ENC-CASE,Enclosure and look,3D-printed enclosure in the same graphite and bone,PLANNED,hardware,HW-28,,docs/concept.png,A concept render exists
+ENC-CASE,Enclosure and look,3D-printed enclosure in the same graphite and bone,PLANNED,hardware,HW-28,,docs/cover.jpg,A concept render exists
 ENC-LED,Enclosure and look,Status light in the three state colours,OPTIONAL,hardware,HW-13 HW-28,,,No free controller pin for it today
