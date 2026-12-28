@@ -36,7 +36,7 @@ const rim = new THREE.DirectionalLight(0x35d6ff, 1.6);
 rim.position.set(420, 120, -300);
 const warm = new THREE.DirectionalLight(0xff2f86, 0.35);
 warm.position.set(-420, 60, -220);
-const behind = new THREE.DirectionalLight(0xffffff, 1.3);
+const behind = new THREE.DirectionalLight(0xffffff, 1.9);
 behind.position.set(160, 300, -420);
 scene.add(rim, warm, behind);
 
@@ -120,7 +120,7 @@ async function load() {
     g.computeBoundingBox();
     const color = new THREE.Color(...p.c);
     const metal = /socket|SMA|BNC|port|Power button|Forced|screw|Thumb|Heat sink|RF box|terminator/i.test(p.n) && !/4 mm/.test(p.n);
-    const accent = p.n === "Accent line";
+    const accent = /^(Accent line|Core rings)$/.test(p.n);
     const m = new THREE.MeshStandardMaterial({
       color,
       metalness: metal ? 0.85 : 0.08,
@@ -141,6 +141,8 @@ async function load() {
     // Where a part goes when the deck is taken apart: the front forwards,
     // the back backwards, the inside by its depth.
     const middle = g.boundingBox.getCenter(new THREE.Vector3());
+    // Lettering goes with the part it sits on.
+    if (p.m) middle.y = p.m;
     p.far = p.l === 1 ? -150 - (18 - middle.y) * 4 : p.l === 3 ? 140 + (middle.y - 70) * 3 : p.l === 2 ? (middle.y - 46) * 2.4 - 20 : 0;
     parts.push(mesh);
     deck.add(mesh);
