@@ -58,6 +58,7 @@ pub fn mark(v: View) -> Cue {
         View::Camera => (GLOW, WHITE),
         View::Logic => (SWEEP, ORANGE),
         View::Flash => (RISE, ORANGE),
+        View::Debug => (GLOW, ORANGE),
         View::Dashboard | View::Replay | View::Compare => (SWEEP, WHITE),
         View::Screen | View::Settings => (RISE, RED),
         View::Lock => (FALL, RED),

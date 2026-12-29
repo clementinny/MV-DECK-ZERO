@@ -831,8 +831,9 @@ dependencies = [
 
 [[package]]
 name = "mv-deck-probe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "cortex-m",
  "cortex-m-rt",
  "embassy-executor",
  "embassy-futures",

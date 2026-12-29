@@ -13,6 +13,7 @@ pub mod battery;
 pub mod calbook;
 pub mod can;
 pub mod capture;
+pub mod cortex;
 pub mod curve;
 pub mod dsp;
 pub mod events;

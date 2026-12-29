@@ -1,4 +1,4 @@
-//! The bench checklist from docs/firmware.md, B1 to B43, as a guided list.
+//! The bench checklist from docs/firmware.md, B1 to B44, as a guided list.
 //!
 //! The person decides every verdict. The app only shows evidence it has
 //! counted itself, and only from links opened on a real serial port: a
@@ -57,7 +57,7 @@ pub struct Check {
     pub evidence: Evidence,
 }
 
-pub const CHECKS: [Check; 43] = [
+pub const CHECKS: [Check; 44] = [
     Check {
         id: "B1",
         title: "RP2040 enumerates on Linux",
@@ -357,6 +357,13 @@ pub const CHECKS: [Check; 43] = [
         title: "Probe board",
         steps: "Without the module in its place, feed 5 V into J3 from a supply limited to 100 mA and measure +5V, HUB33 and VT: 5 V, 3.3 V and 0 V. Then the module, its short cable and its program. VT stays 0 V while it starts, while BOOT is held and when its cable is pulled. In Flash press Give 1.8 V with nothing on the clip, then Give 3.3 V, and measure VT each time. Hold a 10 ohm resistor from VT to GND: the supply goes off within half a second. Give a battery's 3 V to VT: the supply must refuse. In Logic capture the 1 kHz of the signal generator at every rate and compare its period, then a serial line of known text at 1.8, 3.3 and 5 V. Last a flash chip that a second programmer has read: compare the two files.",
         pass: "VT is 1.75 to 1.85 V and 3.2 to 3.4 V, and off in every state named. A short circuit and a circuit with its own voltage are refused and named on the page. The period is right within 0.1 %, no sample is lost at 25 MHz, and the text is understood at all three voltages. The two files of the flash chip are equal.",
+        evidence: Evidence::None,
+    },
+    Check {
+        id: "B44",
+        title: "Debug wires",
+        steps: "After B43. Use a small STM32F103 board that has nothing connected, with D0 on SWCLK, D1 on SWDIO, D2 on its reset, GND and VT. Look at SWCLK and SWDIO with an oscilloscope if there is one: about 1 MHz, clean edges, and no moment in which both sides drive SWDIO. In Debug connect, halt, step ten times, restart, and go on. Read the program and compare it with the file that was programmed. Pull the USB cable of the module while the processor is halted. Load a program that switches SWD off, and connect in reset. Do the same with one Cortex-M0 and one Cortex-M4. Last try a chip whose readout protection is on.",
+        pass: "The chip and its flash size are right. The ten steps follow the program's listing. The file is equal byte by byte. The processor runs again within two seconds after the cable was pulled, or after its own reset; note which. In reset the connection succeeds where the plain one fails. The protected chip refuses and is still protected afterwards.",
         evidence: Evidence::None,
     },
 ];
@@ -678,13 +685,13 @@ mod tests {
         assert_eq!(again.entries[6].evidence, ["/dev/ttyS6 · CRC 0   odd"]);
         assert_eq!(again.entries[6].verdict, Verdict::Pass);
         assert_eq!(again.entries[1].verdict, Verdict::Fail);
-        assert_eq!(again.count(Verdict::Untested), 41);
+        assert_eq!(again.count(Verdict::Untested), 42);
         // Back to untested drops the line.
         let mut b = again;
         b.selected = 1;
         b.mark(Verdict::Untested, vec!["ignored".into()], 1)
             .unwrap();
-        assert_eq!(Bench::open(file).count(Verdict::Untested), 42);
+        assert_eq!(Bench::open(file).count(Verdict::Untested), 43);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -702,7 +709,7 @@ mod tests {
         for c in &CHECKS {
             assert!(r.contains(&format!("## {} · {}", c.id, c.title)));
         }
-        assert!(r.contains("0 pass · 0 fail · 1 skipped · 42 untested"));
+        assert!(r.contains("0 pass · 0 fail · 1 skipped · 43 untested"));
         assert!(r.contains("## B10 · Distance · SKIPPED"));
         assert!(r.contains("- no target yet"));
         assert!(r.contains("OK    system     test host"));

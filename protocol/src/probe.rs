@@ -9,7 +9,7 @@
 use crate::{cobs_decode, cobs_encode, crc16};
 
 /// The messages' version, in [`Up::Hello`].
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// pid.codes test identifiers. Replace before any device leaves the bench.
 pub const VID: u16 = 0x1209;
 pub const PID: u16 = 0x0002;
@@ -39,6 +39,14 @@ pub mod flash_line {
     pub const MOSI: usize = 3;
     pub const WP: usize = 4;
     pub const HOLD: usize = 5;
+}
+
+/// Where the debug wires of a chip go on the PROBE socket.
+pub mod swd_line {
+    pub const CLOCK: usize = 0;
+    pub const DATA: usize = 1;
+    /// Only needed to hold the chip in reset.
+    pub const RESET: usize = 2;
 }
 
 /// The target supply.
@@ -89,10 +97,14 @@ pub enum Why {
     Overload,
     Busy,
     Invalid,
+    /// No chip answers on the debug wires.
+    NoTarget,
+    /// The chip does not allow it, or nothing is at that address.
+    Refused,
 }
 
 impl Why {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::HasVoltage,
         Self::NoVoltage,
         Self::TooHigh,
@@ -100,6 +112,8 @@ impl Why {
         Self::Overload,
         Self::Busy,
         Self::Invalid,
+        Self::NoTarget,
+        Self::Refused,
     ];
 }
 
@@ -139,6 +153,25 @@ pub enum Down {
     },
     /// Restarts into the ROM's loader, for a new program.
     Loader,
+    /// Looks for a chip on the debug wires. `reset` holds it in reset until
+    /// [`Down::DebugFree`].
+    DebugBegin {
+        reset: bool,
+    },
+    /// Reads the chip's memory: a multiple of 4 bytes from a multiple of 4.
+    DebugRead {
+        from: u32,
+        bytes: u32,
+    },
+    /// Writes one of the registers in [`crate::swd::allowed`].
+    DebugWrite {
+        at: u32,
+        value: u32,
+    },
+    /// Ends the reset.
+    DebugFree,
+    /// The processor runs on without a debugger.
+    DebugEnd,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -170,6 +203,14 @@ pub enum Up<'a> {
         crc: u32,
     },
     FlashId([u8; 3]),
+    /// A chip answered on the debug wires: who its debug port and its memory
+    /// access say they are.
+    Target {
+        port: u32,
+        access: u32,
+    },
+    /// A debug register is written, or the reset has ended.
+    Written,
     /// What was asked is not done, or a job or the supply was ended.
     No(Why),
 }
@@ -229,6 +270,17 @@ impl Down {
                 .add(&from.to_le_bytes())
                 .add(&bytes.to_le_bytes()),
             Self::Loader => p.add(&[8]).add(&crate::update::LOADER_KEY),
+            Self::DebugBegin { reset } => p.add(&[9, u8::from(reset)]),
+            Self::DebugRead { from, bytes } => p
+                .add(&[10])
+                .add(&from.to_le_bytes())
+                .add(&bytes.to_le_bytes()),
+            Self::DebugWrite { at, value } => p
+                .add(&[11])
+                .add(&at.to_le_bytes())
+                .add(&value.to_le_bytes()),
+            Self::DebugFree => p.add(&[12]),
+            Self::DebugEnd => p.add(&[13]),
         };
         let n = p.n;
         finish(&mut body, n, out)
@@ -255,6 +307,17 @@ impl Down {
                 bytes: u32_at(p, 4)?,
             },
             (8, 4) if p == crate::update::LOADER_KEY => Self::Loader,
+            (9, 1) => Self::DebugBegin { reset: p[0] != 0 },
+            (10, 8) => Self::DebugRead {
+                from: u32_at(p, 0)?,
+                bytes: u32_at(p, 4)?,
+            },
+            (11, 8) => Self::DebugWrite {
+                at: u32_at(p, 0)?,
+                value: u32_at(p, 4)?,
+            },
+            (12, 0) => Self::DebugFree,
+            (13, 0) => Self::DebugEnd,
             _ => return None,
         })
     }
@@ -280,6 +343,11 @@ impl<'a> Up<'a> {
                 .add(&crc.to_le_bytes()),
             Self::FlashId(id) => p.add(&[5]).add(&id),
             Self::No(why) => p.add(&[6, why as u8]),
+            Self::Target { port, access } => p
+                .add(&[7])
+                .add(&port.to_le_bytes())
+                .add(&access.to_le_bytes()),
+            Self::Written => p.add(&[8]),
         };
         let n = p.n;
         finish(&mut body, n, out)
@@ -308,6 +376,11 @@ impl<'a> Up<'a> {
             },
             (5, 3) => Self::FlashId([p[0], p[1], p[2]]),
             (6, 1) => Self::No(*Why::ALL.get(p[0] as usize)?),
+            (7, 8) => Self::Target {
+                port: u32_at(p, 0)?,
+                access: u32_at(p, 4)?,
+            },
+            (8, 0) => Self::Written,
             _ => return None,
         })
     }
@@ -455,6 +528,24 @@ pub fn capture(rate: u8, samples: u32, trigger: Option<Trigger>) -> Result<(), W
     good.then_some(()).ok_or(Why::Invalid)
 }
 
+/// Is this a part of a chip's memory that can be read at once?
+pub fn debug_read(from: u32, bytes: u32) -> Result<(), Why> {
+    let good = bytes > 0
+        && from.is_multiple_of(4)
+        && bytes.is_multiple_of(4)
+        && from.checked_add(bytes - 1).is_some();
+    good.then_some(()).ok_or(Why::Invalid)
+}
+
+impl From<crate::swd::Fault> for Why {
+    fn from(f: crate::swd::Fault) -> Self {
+        match f {
+            crate::swd::Fault::Refused => Self::Refused,
+            _ => Self::NoTarget,
+        }
+    }
+}
+
 /// The command that reads a flash chip from `from`, and its length: 0x03
 /// with three address bytes, or 0x13 with four beyond 16 MB.
 pub fn read_command(from: u32) -> ([u8; 5], usize) {
@@ -505,6 +596,17 @@ mod tests {
                 bytes: 4096,
             },
             Down::Loader,
+            Down::DebugBegin { reset: true },
+            Down::DebugRead {
+                from: 0x0800_0000,
+                bytes: 1024,
+            },
+            Down::DebugWrite {
+                at: 0xE000_EDF0,
+                value: 0xA05F_0003,
+            },
+            Down::DebugFree,
+            Down::DebugEnd,
         ] {
             let n = d.encode(&mut out);
             assert_eq!(Down::decode(&through(&out[..n])[0]), Some(d));
@@ -533,6 +635,11 @@ mod tests {
                 crc: 0xCBF4_3926,
             },
             Up::FlashId([0xEF, 0x40, 0x18]),
+            Up::Target {
+                port: 0x1BA0_1477,
+                access: 0x1477_0011,
+            },
+            Up::Written,
         ] {
             let n = u.encode(&mut out);
             assert_eq!(Up::decode(&through(&out[..n])[0]), Some(u));
@@ -624,6 +731,15 @@ mod tests {
         }
         for r in RATES {
             assert!(125_000_000u32.is_multiple_of(r) && 125_000_000 / r <= 65_535);
+        }
+    }
+
+    #[test]
+    fn memory_is_read_in_whole_words() {
+        assert_eq!(debug_read(0x0800_0000, 65_536), Ok(()));
+        assert_eq!(debug_read(0xFFFF_FFFC, 4), Ok(()));
+        for (from, n) in [(2, 4), (0, 0), (0, 6), (0xFFFF_FFFC, 8)] {
+            assert_eq!(debug_read(from, n), Err(Why::Invalid));
         }
     }
 

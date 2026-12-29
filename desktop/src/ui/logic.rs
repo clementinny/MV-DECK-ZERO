@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align2, Color32, Rect, Sense, Stroke, Ui, UiBuilder};
 use mv_deck::logic::{Capture, Kind, LINES};
 use mv_deck::probe::{Level, RATES};
 
-/// The state in one word, for here, for Flash and for the launcher.
+/// The state in one word, for all pages of the board and for the launcher.
 pub fn word(p: &Probe) -> (&'static str, Color32) {
     if p.example {
         ("INVENTED CIRCUIT", AMBER)
@@ -49,9 +49,10 @@ pub fn head(ui: &mut Ui, a: Rect, p: &Probe) -> f32 {
         y += r + 4.0;
     }
     if let Some(n) = &p.note {
-        let h = paragraph(ui, pos2(a.left(), y), a.width(), n.text(), 14.0, ORANGE);
+        let text = n.text();
+        let h = paragraph(ui, pos2(a.left(), y), a.width(), &text, 14.0, ORANGE);
         let r = Rect::from_min_size(pos2(a.left(), y), vec2(a.width(), h));
-        widgets::announce(ui, r, "probe-note", n.text());
+        widgets::announce(ui, r, "probe-note", &text);
         y += h + 4.0;
     }
     y + 4.0

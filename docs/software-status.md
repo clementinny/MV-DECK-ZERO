@@ -37,7 +37,7 @@ No application has been validated on real hardware yet. *Simulated* means that t
 | Infrared remote control | yes, a made-up remote | yes, through the panel firmware | no | MVZ-MAIN, receiver and LED, then check B29 |
 | Haptics | yes, counted only | yes | no | MVZ-MAIN and the motor, then check B39 |
 | Camera | yes, an invented picture | yes, for any USB camera and for the module | no | The module, then checks B40 and B42 |
-| Logic, Flash | yes, an invented circuit and chip | yes | no | The probe board, then check B43 |
+| Logic, Flash, Debug | yes, invented chips | yes | no | The probe board, then checks B43 and B44 |
 | Running lights | yes | yes, through the panel firmware | no | MVZ-MAIN and the strip, then check B41 |
 | Bluetooth | no | yes, through BlueZ | no | The wireless module and its driver |
 | Wi-Fi networks | an example list | yes, through NetworkManager's `nmcli` | no | The wireless module and its driver, then check B35 |
@@ -47,7 +47,7 @@ No application has been validated on real hardware yet. *Simulated* means that t
 | Feature | Where | Evidence |
 | --- | --- | --- |
 | Desktop app at 1024 × 600, windowed or full screen, no hardware needed | [`desktop/`](../desktop/) | [Screenshots](../desktop/screenshots/), 204 tests |
-| **Launcher** as the home screen: 36 application entries, each with an honest status (SIMULATED, DEMO, NO CONTROLLER, SYNTHETIC…) and a live value only when one is streaming. Touch, five-way pad (arrows and OK), dial, Esc back, panel FN (F13) home from anywhere | `desktop/src/ui/home.rs`, `desktop/src/model.rs` | Model test for pad and dial; UI test opens apps by touch, pad, digits and FN |
+| **Launcher** as the home screen: 37 application entries, each with an honest status (SIMULATED, DEMO, NO CONTROLLER, SYNTHETIC…) and a live value only when one is streaming. Touch, five-way pad (arrows and OK), dial, Esc back, panel FN (F13) home from anywhere | `desktop/src/ui/home.rs`, `desktop/src/model.rs` | Model test for pad and dial; UI test opens apps by touch, pad, digits and FN |
 | **Hardware abstraction layer**: `Transport` trait with `SimTransport` and `SerialTransport` driven by one worker loop; `Devices` service with reported STATE, sensor series, logs, requests with outcome and 1 s timeout, host-side checks against reported limits; `SpectrumSource` trait | [`rust/hal.rs`](../rust/hal.rs), `desktop/src/live.rs`, [hal.md](hal.md) | 6 HAL tests drive the simulator through deframer, session and `Devices`; the earlier pseudo-terminal tests now run through `SerialTransport` |
 | **Protocol draft 0.8**: STATE message, SET and GET_STATE, DC supply and generator subsystems described by the device, channels 4, 5, 8, 9, error-handling rules | [protocol.md](protocol.md), [`protocol/`](../protocol/) | Golden STATE vector computed independently in Python; checked in the `no_std` crate and the host |
 | **Simulated controller** answering SET and GET_STATE: synthetic DC supply (constant voltage and constant current into a load that switches between 10 Ω and 4 Ω), generator, distance, temperature and humidity, and an over-current trip | [`rust/sim.rs`](../rust/sim.rs) | HAL and UI end-to-end tests |
@@ -101,6 +101,7 @@ No application has been validated on real hardware yet. *Simulated* means that t
 | **Camera** (M23): the live picture of any USB camera through `ffmpeg`, 640 × 480 or in detail 1600 × 1200, 1 to 6 times enlarged, turned, held still or saved as a PNG, which Files shows. On only while its page is open, never behind the lock | [`desktop/src/camera.rs`](../desktop/src/camera.rs), `desktop/src/ui/camera.rs` | Tests with a stand-in program and with the real ffmpeg on an artificial picture. No real camera yet (B40), and none from the ESP32-S3-CAM (B42) |
 | **Logic** (M24): eight lines of an unknown circuit through the probe board, up to 25 MHz, at once or after an edge. UART with its speed, I²C and SPI are found without being told which line is which. Saved as VCD for PulseView and as a table | [`rust/logic.rs`](../rust/logic.rs), [`desktop/src/ui/logic.rs`](../desktop/src/ui/logic.rs), [`firmware/probe-rp2040`](../firmware/probe-rp2040/) |
 | **Flash** (M24): the memory of an SPI flash chip, read twice and compared, never written. The chip's maker and size, a careful supply for a loose chip, and a list of what is known in the memory: boot loaders, file systems, packed data, keys | [`rust/flash.rs`](../rust/flash.rs), [`rust/probe.rs`](../rust/probe.rs), [`desktop/src/ui/flash.rs`](../desktop/src/ui/flash.rs) |
+| **Debug** (M24): an Arm Cortex-M processor over SWD: its name and flash size where the maker gives them, halt, step, restart, registers, memory, and its program as a file for Ghidra. The simulated chip answers clock by clock | [`protocol/src/swd.rs`](../protocol/src/swd.rs), [`rust/cortex.rs`](../rust/cortex.rs), [`desktop/src/ui/debug.rs`](../desktop/src/ui/debug.rs) |
 | **Neon look**: night blue with cyan, magenta and yellow, chosen in Settings; graphite stays the first one | [`desktop/src/neon.rs`](../desktop/src/neon.rs) | Tests of contrast, fades and every screen |
 | **Running lights** (M23): 48 lights round the edge with four effects and seven colours, drawn on the page as they are on the strip. When the deck is switched on the panel plays a show of its own until the application takes over. Every application has a short pattern of its own, and so have 27 events and four things that last, such as touching probes; each can be tried in a list, and they can be switched off. Dark by themselves with a low battery, while the SDR receiver runs, with a dark screen and when the application ends; red when a protection trips | [`protocol/src/lights.rs`](../protocol/src/lights.rs), [`desktop/src/lights.rs`](../desktop/src/lights.rs), [`firmware/panel-rp2040/src/strip.rs`](../firmware/panel-rp2040/src/strip.rs) | Tests of the effects, their current and the simulator. No strip has been connected (B41) |
 | **Calibrations** (M17): every calibration of the multimeter and the power monitor is noted by itself with its date, reference, the trusted instrument, and the error found before the correction, which is the drift since the last time; a chart, a mark after a year, CSV. The file is only ever added to, and changes no reading | [`rust/calbook.rs`](../rust/calbook.rs), [`desktop/src/calbook.rs`](../desktop/src/calbook.rs), [`ui/calbook.rs`](../desktop/src/ui/calbook.rs) |
@@ -173,9 +174,9 @@ Environment: x86-64 Linux container, rustc 1.97.0, Python 3.13.18, Xvfb with Mes
 | `python3 -m unittest discover -s tests -v` | 58 passed, including the UF2 converter, the feature inventory and the I²C address map |
 | `cd rust && cargo fmt --check` | clean |
 | `cd rust && cargo clippy --locked --offline --all-targets -- -D warnings` | clean |
-| `cd rust && cargo test --locked --offline` | 230 passed (215 library, 3 clock, 2 fixture, 1 linkmon, 6 replay, 3 runtime) |
+| `cd rust && cargo test --locked --offline` | 237 passed (222 library, 3 clock, 2 fixture, 1 linkmon, 6 replay, 3 runtime) |
 | `cd sdr && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked` | clean; 5 passed, one of them with a stand-in for librtlsdr |
-| `cd protocol && cargo test --locked` and `cargo build --target thumbv6m-none-eabi` | 55 passed; builds without std |
+| `cd protocol && cargo test --locked` and `cargo build --target thumbv6m-none-eabi` | 59 passed; builds without std |
 | `cd firmware/panel-logic && cargo test --locked` | 30 passed |
 | `cd firmware/drivers && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked` | clean; 105 passed |
 | `cd firmware/sensor-esp32 && cargo clippy --release --features F -- -D warnings` and `cargo build --release --features F` for F in none, `generator`, `dc-supply`, `generator,dc-output-unlocked` | clean, all four build |
@@ -187,7 +188,7 @@ Environment: x86-64 Linux container, rustc 1.97.0, Python 3.13.18, Xvfb with Mes
 | `target/release/fixture 1000000 \| target/release/replay - > report.svg` and grep | `256 of 1000000 samples shown` found |
 | `cd desktop && cargo fmt --check` | clean |
 | `cd desktop && cargo clippy --locked --all-targets -- -D warnings` | clean |
-| `cd desktop && cargo test --locked` | 246 passed, headless, including the pseudo-terminal, two-link, recorded-playback, Romanian and bench checklist tests |
+| `cd desktop && cargo test --locked` | 248 passed, headless, including the pseudo-terminal, two-link, recorded-playback, Romanian and bench checklist tests |
 | `cd desktop && cargo build --release --locked` | built, 9.1 MB |
 | `cargo build --release --locked --target aarch64-unknown-linux-gnu` with `aarch64-linux-gnu-gcc` | built, 7.9 MB, still needs only libc, libm, libgcc_s: librtlsdr is opened at run time. Not run on the target. |
 | `cargo check --release --locked --target x86_64-pc-windows-msvc` | type-checks. Vasi ran an M1 build on Windows and it opened correctly. |

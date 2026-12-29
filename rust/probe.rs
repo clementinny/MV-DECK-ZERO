@@ -1,11 +1,13 @@
 //! The computer's side of the probe board, and a simulated board behind it.
 //! Neither opens a port: bytes go in and come out.
+use crate::cortex::SimChip;
 use crate::flash;
 use crate::logic::{self, Capture};
 use crate::protocol::update::crc32;
 pub use mv_deck_protocol::probe::*;
+use mv_deck_protocol::swd::{Swd, Wire};
 
-/// The flash chip is read in parts, so that a damaged one can be repeated.
+/// A memory is read in parts, so that a damaged one can be repeated.
 const PART: u32 = 64 * 1024;
 const TRIES: u8 = 3;
 /// Between two signs of life, ms.
@@ -18,8 +20,14 @@ pub enum Event {
     Foreign(u8),
     Captured(Capture),
     FlashId([u8; 3]),
-    /// All that was asked for has been read.
+    /// All that was asked for has been read from the flash chip.
     Read(Vec<u8>),
+    /// A chip answered on the debug wires, with the number of its port.
+    Target(u32),
+    /// Its register is written, or its reset has ended.
+    Written,
+    /// All that was asked for has been read from its memory.
+    Memory(Vec<u8>),
     No(Why),
     /// Data was lost on the way, again and again.
     Broken,
@@ -36,6 +44,8 @@ enum Task {
         hole: bool,
     },
     Read {
+        /// Of the chip on the debug wires, from here, and not of the flash chip.
+        debug: Option<u32>,
         all: u32,
         whole: Vec<u8>,
         part: Vec<u8>,
@@ -106,7 +116,34 @@ impl Client {
 
     /// Read the chip from its first byte.
     pub fn read(&mut self, bytes: u32) {
+        self.fetch(None, bytes);
+    }
+
+    pub fn attach(&mut self, reset: bool) {
+        self.send(Down::DebugBegin { reset });
+    }
+
+    pub fn let_go(&mut self) {
+        self.task = Task::None;
+        self.send(Down::DebugEnd);
+    }
+
+    pub fn end_reset(&mut self) {
+        self.send(Down::DebugFree);
+    }
+
+    pub fn write_register(&mut self, at: u32, value: u32) {
+        self.send(Down::DebugWrite { at, value });
+    }
+
+    /// Read the memory of the chip on the debug wires.
+    pub fn read_memory(&mut self, from: u32, bytes: u32) {
+        self.fetch(Some(from), bytes);
+    }
+
+    fn fetch(&mut self, debug: Option<u32>, bytes: u32) {
         self.task = Task::Read {
+            debug,
             all: bytes,
             whole: Vec::new(),
             part: Vec::new(),
@@ -117,10 +154,19 @@ impl Client {
     }
 
     fn next_part(&mut self) {
-        if let Task::Read { all, whole, .. } = &self.task {
+        if let Task::Read {
+            debug, all, whole, ..
+        } = &self.task
+        {
             let from = whole.len() as u32;
             let bytes = PART.min(all - from);
-            self.send(Down::FlashRead { from, bytes });
+            self.send(match debug {
+                None => Down::FlashRead { from, bytes },
+                Some(base) => Down::DebugRead {
+                    from: base.wrapping_add(from),
+                    bytes,
+                },
+            });
         }
     }
 
@@ -162,6 +208,8 @@ impl Client {
                 None
             }
             Up::FlashId(id) => Some(Event::FlashId(id)),
+            Up::Target { port, .. } => Some(Event::Target(port)),
+            Up::Written => Some(Event::Written),
             Up::No(why) => {
                 self.task = Task::None;
                 Some(Event::No(why))
@@ -201,6 +249,7 @@ impl Client {
                 Event::Broken
             }),
             Task::Read {
+                debug,
                 all,
                 whole: mut have,
                 part,
@@ -214,9 +263,13 @@ impl Client {
                     return Some(Event::Broken);
                 }
                 if have.len() as u32 >= all {
-                    return Some(Event::Read(have));
+                    return Some(match debug {
+                        None => Event::Read(have),
+                        Some(_) => Event::Memory(have),
+                    });
                 }
                 self.task = Task::Read {
+                    debug,
                     all,
                     whole: have,
                     part: Vec::new(),
@@ -239,6 +292,9 @@ pub struct Sim {
     clip: bool,
     chip: Vec<u8>,
     id: [u8; 3],
+    /// The processor of the invented circuit.
+    target: Swd<SimChip>,
+    debugging: bool,
     job: Option<(Vec<u8>, usize)>,
     told: u64,
     out: Vec<u8>,
@@ -256,6 +312,8 @@ impl Default for Sim {
             clip: false,
             chip: data,
             id: chip.id,
+            target: Swd::new(SimChip::default()),
+            debugging: false,
             job: None,
             told: 0,
             out: Vec::new(),
@@ -270,6 +328,7 @@ impl Sim {
             self.clip = on;
             self.guard = Guard::default();
             self.job = None;
+            self.release();
         }
     }
 
@@ -285,6 +344,13 @@ impl Sim {
         let mut wire = [0; WIRE];
         let n = up.encode(&mut wire);
         self.out.extend_from_slice(&wire[..n]);
+    }
+
+    fn release(&mut self) {
+        if self.debugging {
+            self.target.end();
+            self.debugging = false;
+        }
     }
 
     /// The invented chip is one for 3.3 V: at 1.8 V it stays silent.
@@ -306,6 +372,7 @@ impl Sim {
             }
             Down::Alive | Down::Loader => {}
             Down::Stop => self.job = None,
+            Down::DebugEnd => self.release(),
             Down::Supply(l) => self.guard.supply(l, vt, now_us)?,
             _ if busy => return Err(Why::Busy),
             Down::Capture {
@@ -316,6 +383,34 @@ impl Sim {
                 capture(rate, samples, trigger)?;
                 Guard::listen(vt)?;
                 self.job = Some((invented(rate, samples), 0));
+            }
+            Down::DebugBegin { reset } => {
+                Guard::listen(vt)?;
+                // Nothing is wired to the clip but the flash chip.
+                if self.clip {
+                    return Err(Why::NoTarget);
+                }
+                let [port, access] = self.target.begin(reset)?;
+                self.debugging = true;
+                self.say(Up::Target { port, access });
+            }
+            Down::DebugFree if self.debugging => {
+                self.target.wire.reset(false);
+                self.say(Up::Written);
+            }
+            Down::DebugWrite { at, value } if self.debugging => {
+                self.target.write(at, value)?;
+                self.say(Up::Written);
+            }
+            Down::DebugRead { from, bytes } if self.debugging => {
+                debug_read(from, bytes)?;
+                let mut words = vec![0; bytes as usize / 4];
+                self.target.read(from, &mut words)?;
+                let data = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+                self.job = Some((data, 0));
+            }
+            Down::DebugFree | Down::DebugWrite { .. } | Down::DebugRead { .. } => {
+                return Err(Why::NoTarget);
             }
             Down::FlashId => {
                 Guard::drive(vt)?;
@@ -350,6 +445,7 @@ impl Sim {
         }
         if self.guard.alone(now_us) {
             self.job = None;
+            self.release();
         }
         if let Some((data, mut at)) = self.job.take() {
             let to = data.len().min(at + (SIM_SPEED * ms.max(1)) as usize);
@@ -487,6 +583,35 @@ mod tests {
         });
         assert_eq!(events, [Event::Broken]);
         assert!(!c.busy());
+    }
+
+    #[test]
+    fn a_processor_is_read_and_runs_on_when_nobody_is_there() {
+        let (mut c, mut s, mut ms) = (Client::default(), Sim::default(), 0);
+        let mut ask = |s: &mut Sim, f: &dyn Fn(&mut Client)| {
+            f(&mut c);
+            let mut e = run(&mut c, s, &mut ms, &mut |_| {});
+            e.retain(|e| !matches!(e, Event::Hello(_)));
+            e
+        };
+        let none = [Event::No(Why::NoTarget)];
+        assert_eq!(ask(&mut s, &|c| c.read_memory(0, 4)), none, "not attached");
+        assert_eq!(
+            ask(&mut s, &|c| c.attach(false)),
+            [Event::Target(0x1BA0_1477)]
+        );
+        let read = ask(&mut s, &|c| c.read_memory(0x0800_0000, 64 * 1024));
+        assert_eq!(read, [Event::Memory(s.target.wire.flash.clone())]);
+        let no = [Event::No(Why::Refused)];
+        assert_eq!(ask(&mut s, &|c| c.write_register(0x0800_0000, 0)), no);
+        let halt = |c: &mut Client| c.write_register(0xE000_EDF0, 0xA05F_0003);
+        assert_eq!(ask(&mut s, &halt), [Event::Written]);
+        assert!(!s.target.wire.running());
+        s.step(&[], u64::MAX / 2, 10);
+        assert!(
+            s.target.wire.running(),
+            "a debugger that is gone lets it run"
+        );
     }
 
     #[test]

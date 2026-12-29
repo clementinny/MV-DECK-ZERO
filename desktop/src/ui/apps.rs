@@ -1123,6 +1123,21 @@ impl Shell {
             C::AskHigh(on) => p.ask_high = on,
             C::Identify => p.identify(),
             C::Read => p.read(),
+            C::Debug(o) => p.order(o),
+            C::Show(at) => p.show_at(at),
+            C::Scroll(n) => {
+                if p.debug.is_some() && !p.busy {
+                    p.show_at(p.at.wrapping_add_signed(n.saturating_mul(16)));
+                }
+            }
+            C::Resize(larger) => p.resize(larger),
+            C::Dump => p.dump_program(),
+            C::SaveDump => {
+                if let Some((from, data)) = p.dump.clone() {
+                    let hardware = !p.example;
+                    self.save_bytes(&format!("program-{from:08x}"), "bin", hardware, &data);
+                }
+            }
             C::Save => {
                 if let Some(c) = &p.capture {
                     let hardware = !c.example;

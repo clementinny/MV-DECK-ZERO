@@ -82,6 +82,7 @@ The controls are found in the accessibility tree of the last frame and the texts
 | Camera | From the launcher. The live picture of a USB camera, enlarged up to 6 times by key or dial, turned, held still, or saved as a photo |
 | Logic | From the launcher. Captures eight lines of a circuit and says what was said on them; the dial goes closer, a drag moves, Space captures |
 | Flash | From the launcher. Looks for an SPI flash chip on the clip, reads its memory twice, compares, and saves it |
+| Debug | From the launcher. Halts and steps a Cortex-M processor, shows its registers and memory, and saves its program; the dial moves through the memory |
 | Lights | From the launcher. The strip of 48 lights round the deck's edge: effect, colour, brightness and speed, drawn as they run |
 | Lock | From the launcher. A PIN of 4 to 8 digits, asked after every start, after the padlock at the top is pressed, and after 5, 15 or 60 minutes without a touch. Outputs can be switched off without it. It keeps others from using the deck, and it is no encryption: [what it does and does not do](../docs/security.md#the-screen-lock) |
 | Sensors | Key 8. Every sensor channel the controller sends, with calibration, quality, age and a 60 s sparkline. |
@@ -245,14 +246,17 @@ All of this is in `job.txt`, plain text that can be edited by hand. It is read a
 
 ![Camera: an invented circuit board, not a real camera](screenshots/camera-1024x600.png)
 
-**Logic** and **Flash** use the probe board behind the sockets PROBE and FLASH. Without it, *Show an example* works with an invented circuit and chip. The board is held only while one of the two pages is open; leaving them takes the target supply away.
+**Logic**, **Flash** and **Debug** use the probe board behind the sockets PROBE and FLASH. Without it, *Show an example* works with an invented circuit and chip. The board is held only while one of these pages is open; leaving them takes the target supply away and lets a halted processor run on.
 
 - **Logic** connects to circuits of 1.8 to 5 V, **never to anything joined to the mains**: its ground is the deck's. Connect GND, then VT, then the lines.
+- **Debug** reads the memory of an Arm Cortex-M processor and never writes to it. Stopping a processor stops what it controls: no motors, no heaters. A protected chip refuses, and stays protected.
 - **Flash** never writes. Two readings that differ mean a clip that does not sit well. Read only devices that are yours or that you may open.
 
 ![Logic: an invented circuit with SPI, I²C and a serial line](screenshots/logic-1024x600.png)
 
 ![Flash: an invented chip after two readings](screenshots/flash-1024x600.png)
+
+![Debug: an invented STM32, halted](screenshots/debug-1024x600.png)
 
 ![Calibrations: the drift of V DC over two years, from an invented book](screenshots/calibrations-1024x600.png)
 
@@ -397,7 +401,7 @@ According to the [FriendlyELEC wiki](https://wiki.friendlyelec.com/wiki/index.ph
 | `src/wifi.rs` | Asks `nmcli` for the networks nearby; reading its answer and judging the channels is in [`../rust/wifi.rs`](../rust/wifi.rs) |
 | `src/calbook.rs` | Adds to the calibration book on disk; what an entry means is in [`../rust/calbook.rs`](../rust/calbook.rs) |
 | `src/camera.rs` | Finds USB cameras and reads their pictures through `ffmpeg` |
-| `src/probe.rs` | Holds the probe board for Logic and Flash on a thread |
+| `src/probe.rs` | Holds the probe board for Logic, Flash and Debug on a thread |
 | `src/remote.rs` | Remote controls: their files, learning and sending; the signals are in [`../rust/infrared.rs`](../rust/infrared.rs) |
 | `src/tags.rs` | Both tag readers, started and stopped together; what a tag says is worked out in [`../rust/tags.rs`](../rust/tags.rs) |
 | `src/ui/tilt.rs` | The spirit level; the direction upwards is worked out in [`../rust/motion.rs`](../rust/motion.rs) |
