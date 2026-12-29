@@ -74,6 +74,7 @@ pub fn mark(v: View) -> Cue {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     ChargerTrouble,
+    ProbeTrouble,
     Disconnected,
     PowerOn,
     PowerOff,
@@ -92,6 +93,10 @@ pub enum Event {
     LinkTestDone,
     NetworksFound,
     BluetoothDone,
+    Captured,
+    ChipFound,
+    MemoryRead,
+    Halted,
     Caught,
     Unlocked,
     Locked,
@@ -104,8 +109,9 @@ pub enum Event {
 }
 
 impl Event {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 32] = [
         Self::ChargerTrouble,
+        Self::ProbeTrouble,
         Self::Disconnected,
         Self::PowerOn,
         Self::PowerOff,
@@ -124,6 +130,10 @@ impl Event {
         Self::LinkTestDone,
         Self::NetworksFound,
         Self::BluetoothDone,
+        Self::Captured,
+        Self::ChipFound,
+        Self::MemoryRead,
+        Self::Halted,
         Self::Caught,
         Self::Unlocked,
         Self::Locked,
@@ -137,6 +147,7 @@ impl Event {
     pub fn cue(self) -> Cue {
         let (s, c) = match self {
             Self::ChargerTrouble => (TWICE, RED),
+            Self::ProbeTrouble => (TWICE, ORANGE),
             Self::Disconnected => (TWICE, YELLOW),
             Self::PowerOn => (RISE, YELLOW),
             Self::PowerOff => (FALL, YELLOW),
@@ -155,6 +166,10 @@ impl Event {
             Self::LinkTestDone => (SWEEP, MAGENTA),
             Self::NetworksFound => (SWEEP, NEON),
             Self::BluetoothDone => (SWEEP, WHITE),
+            Self::Captured => (SWEEP, ORANGE),
+            Self::ChipFound => (GLOW, ORANGE),
+            Self::MemoryRead => (RISE, ORANGE),
+            Self::Halted => (FALL, ORANGE),
             Self::Caught => (GLOW, RED),
             Self::Unlocked => (RISE, GREEN),
             Self::Locked => (FALL, RED),
@@ -170,6 +185,7 @@ impl Event {
     pub fn name(self) -> &'static str {
         match self {
             Self::ChargerTrouble => tr("Charger trouble"),
+            Self::ProbeTrouble => tr("Probe trouble"),
             Self::Disconnected => tr("Module gone"),
             Self::PowerOn => tr("Supply on"),
             Self::PowerOff => tr("Supply off"),
@@ -188,6 +204,10 @@ impl Event {
             Self::LinkTestDone => tr("Test ended"),
             Self::NetworksFound => tr("Wi-Fi found"),
             Self::BluetoothDone => tr("Bluetooth"),
+            Self::Captured => tr("Captured"),
+            Self::ChipFound => tr("Chip found"),
+            Self::MemoryRead => tr("Memory read"),
+            Self::Halted => tr("Halted"),
             Self::Caught => tr("Event caught"),
             Self::Unlocked => tr("Unlocked"),
             Self::Locked => tr("Locked"),
@@ -207,7 +227,7 @@ pub enum Lasting {
     Contact,
     /// The FM transmitter sends, or a radio is armed.
     OnAir,
-    /// A copy, an update or a sweep, in %.
+    /// A copy, an update, a sweep or the reading of a chip, in %.
     Work(i32),
     /// The charger was plugged in; how full the battery is, in %.
     Charging(i32),
@@ -266,6 +286,13 @@ pub struct Moment {
     pub testing: bool,
     pub networks: bool,
     pub searching: bool,
+    /// The probe board: captures and memories so far, whether a chip is
+    /// known and a processor stands, and whether the person has to look.
+    pub captures: u64,
+    pub memories: u64,
+    pub chip: bool,
+    pub halted: bool,
+    pub probe_trouble: bool,
     pub caught: usize,
     pub locked: bool,
     pub job: Option<String>,
@@ -302,6 +329,7 @@ impl Cues {
         let known = |p: Option<bool>| p == Some(true);
         let all = [
             (E::ChargerTrouble, on(was.trouble, is.trouble)),
+            (E::ProbeTrouble, on(was.probe_trouble, is.probe_trouble)),
             (E::Disconnected, is.links < was.links),
             (E::PowerOn, on(was.supply, is.supply)),
             (E::PowerOff, on(is.supply, was.supply)),
@@ -326,6 +354,10 @@ impl Cues {
             (E::LinkTestDone, on(is.testing, was.testing)),
             (E::NetworksFound, on(was.networks, is.networks)),
             (E::BluetoothDone, on(is.searching, was.searching)),
+            (E::Captured, is.captures > was.captures),
+            (E::ChipFound, on(was.chip, is.chip)),
+            (E::MemoryRead, is.memories > was.memories),
+            (E::Halted, on(was.halted, is.halted)),
             (E::Caught, is.caught > was.caught),
             (E::Unlocked, on(is.locked, was.locked)),
             (E::Locked, on(was.locked, is.locked)),
@@ -418,7 +450,7 @@ mod tests {
     #[test]
     fn what_happens_is_played_once() {
         use Event as E;
-        let cases: [Case; 17] = [
+        let cases: [Case; 22] = [
             (|m| m.trouble = true, E::ChargerTrouble),
             (|m| m.supply = true, E::PowerOn),
             (|m| m.signal = true, E::SignalOn),
@@ -431,6 +463,11 @@ mod tests {
             (|m| m.position = Some(true), E::PositionFound),
             (|m| m.level = true, E::Level),
             (|m| m.networks = true, E::NetworksFound),
+            (|m| m.captures = 1, E::Captured),
+            (|m| m.chip = true, E::ChipFound),
+            (|m| m.memories = 1, E::MemoryRead),
+            (|m| m.halted = true, E::Halted),
+            (|m| m.probe_trouble = true, E::ProbeTrouble),
             (|m| m.caught = 1, E::Caught),
             (|m| m.locked = true, E::Locked),
             (|m| m.job = Some("Radio".into()), E::JobChanged),

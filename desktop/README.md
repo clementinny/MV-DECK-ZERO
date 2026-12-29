@@ -386,7 +386,7 @@ According to the [FriendlyELEC wiki](https://wiki.friendlyelec.com/wiki/index.ph
 | `src/sound.rs` | Sound output of this computer, and the continuity tone; `src/ui/contact.rs` decides when it sounds |
 | `src/fm.rs` | FM radio: IQ from the receiver or the simulated band, and search; the demodulator is [`../rust/fm.rs`](../rust/fm.rs) |
 | `src/gps.rs` | State of the satellite receiver, over the terminal's port reader; satellites and the GPX file are in [`../rust/gnss.rs`](../rust/gnss.rs), the time zone in [`../sdr/src/zone.rs`](../sdr/src/zone.rs) |
-| `src/haptics.rs` | When the deck shakes: a click for a press, two buzzes for an alarm |
+| `src/haptics.rs` | When the deck shakes: a click for a press or a finished reading, two buzzes for an alarm, and never while a clip reads a chip |
 | `src/neon.rs` | The neon look: the colours exchanged just before they are drawn |
 | `src/onair.rs` | Sound for the FM transmitter: WAV, ffmpeg and the microphone |
 | `src/clock.rs` | Comparing and setting the deck's clock; the start-up program is [`../rust/clock.rs`](../rust/clock.rs) |

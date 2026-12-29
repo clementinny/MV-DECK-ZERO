@@ -4332,6 +4332,61 @@ fn the_lights_play_patterns_for_what_happens() {
 }
 
 #[test]
+fn the_deck_stays_still_while_a_chip_is_read_and_tells_the_end() {
+    use crate::model::ProbeCommand as Bc;
+    use mv_deck::probe::Level;
+    use mv_deck::protocol::{field::lights::CUE, subsystem::LIGHTS};
+    let mut h = home_harness();
+    h.state_mut().live.log_root = None;
+    h.state_mut().start_simulation();
+    wait_for(&mut h, 3_000, |s| s.live.devices.settled());
+    h.state_mut().app.apply(Action::Show(View::Flash));
+    h.state_mut().probe_command(Bc::Example(true));
+    let ask = |h: &mut Harness<'_, Shell>, c: Bc, done: fn(&Shell) -> bool| {
+        h.state_mut().probe_command(c);
+        wait_for(h, 20_000, done);
+        assert!(done(h.state()), "{c:?}");
+    };
+    wait_for(&mut h, 5_000, |s| s.probe.status.is_some_and(|x| x.vt == 0));
+    ask(&mut h, Bc::Supply(Level::Low), |s| s.probe.vt() == 1_800);
+    ask(&mut h, Bc::Supply(Level::High), |s| s.probe.vt() == 3_300);
+    ask(&mut h, Bc::Identify, |s| s.probe.chip.is_some());
+    let shakes = |s: &Shell| {
+        let all = s.live.devices.results.iter();
+        all.filter(|r| r.what == "vibration").count()
+    };
+    h.state_mut().prefs.settings.vibration = 3;
+    ask(&mut h, Bc::Read, |s| {
+        s.probe.reading_part().is_some_and(|p| p > 0.1)
+    });
+    let before = shakes(h.state());
+    // A press while the clip reads is not felt.
+    h.state_mut().app.apply(Action::Show(View::Flash));
+    h.key_press(Key::H);
+    h.key_press(Key::H);
+    wait_for(&mut h, 20_000, |s| {
+        s.probe.reading_part().is_some() && s.live.devices.value(LIGHTS, CUE) > Some(0)
+    });
+    assert!(
+        h.state().live.devices.value(LIGHTS, CUE) > Some(0),
+        "a bar grows"
+    );
+    if h.state().probe.reading_part().is_some() {
+        assert_eq!(shakes(h.state()), before);
+    }
+    wait_for(&mut h, 20_000, |s| s.probe.reading.is_some());
+    wait_for(&mut h, 3_000, |s| shakes(s) > before);
+    assert_eq!(shakes(h.state()), before + 1, "the end is felt");
+    // Two readings that differ are a trouble.
+    let r = h.state_mut().probe.reading.as_mut().unwrap();
+    r.compared = mv_deck::flash::Compared::Differ { at: 1, count: 1 };
+    assert!(h.state().probe.trouble());
+    wait_for(&mut h, 3_000, |s| shakes(s) > before + 1);
+    assert_eq!(shakes(h.state()), before + 2);
+    h.state_mut().live.stop();
+}
+
+#[test]
 fn the_lights_follow_the_page_and_go_dark_for_the_battery() {
     use mv_deck::protocol::lights::{colour, effect};
     use mv_deck::protocol::{field::lights as f, subsystem::LIGHTS};
