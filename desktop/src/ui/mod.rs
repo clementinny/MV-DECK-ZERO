@@ -16,6 +16,7 @@ pub mod dashboard;
 pub mod diagnostics;
 pub mod explain;
 pub mod files;
+mod flash;
 pub mod fm;
 pub mod generator;
 pub mod gps;
@@ -25,6 +26,7 @@ mod lights;
 pub mod linktest;
 pub mod live_view;
 pub mod lock;
+mod logic;
 pub mod meter;
 pub mod meter_cal;
 pub mod modules;
@@ -108,6 +110,7 @@ pub struct Shell {
     pub lock: crate::lock::Lock,
     pub screen: crate::screen::Screen,
     pub camera: crate::camera::Camera,
+    pub probe: crate::probe::Probe,
     pub lights: crate::lights::Lights,
     cues: crate::cues::Cues,
     haptics: crate::haptics::Haptics,
@@ -196,6 +199,7 @@ impl Shell {
             lock: Default::default(),
             screen: Default::default(),
             camera: Default::default(),
+            probe: Default::default(),
             lights: Default::default(),
             cues: Default::default(),
             haptics: Default::default(),
@@ -308,6 +312,7 @@ impl Shell {
             Effect::Lock(c) => self.lock_command(c),
             Effect::Screen(c) => self.screen_command(c),
             Effect::Camera(c) => self.camera_command(c),
+            Effect::Probe(c) => self.probe_command(c),
             Effect::Lights(c) => self.lights_command(c),
             Effect::Wifi(c) => match c {
                 crate::model::WifiCommand::Band(b) => self.wifi.band = b,
@@ -1190,6 +1195,14 @@ impl Shell {
         } else {
             self.camera.stop();
         }
+        // A dark screen does not end a long reading, the lock does.
+        if matches!(self.app.view, View::Logic | View::Flash) && !self.lock.asks() {
+            self.probe.poll(self.app.view == View::Flash);
+            let ms = if self.probe.busy { 50 } else { 100 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+        } else {
+            self.probe.close();
+        }
         if self.app.view == View::Bluetooth {
             self.bluetooth.poll();
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -1342,6 +1355,8 @@ impl Shell {
             ),
             View::Wifi => wifi::show(ui, content, &self.wifi),
             View::Camera => camera::show(ui, content, &self.camera),
+            View::Logic => logic::show(ui, content, &self.probe),
+            View::Flash => flash::show(ui, content, &self.probe),
             View::Lights => {
                 use mv_deck::protocol::{field::lights::EFFECT, subsystem::LIGHTS};
                 let link = self.link_for(mv_deck::protocol::capability::LIGHTS);
@@ -1981,6 +1996,10 @@ impl Shell {
                 View::Lights => {
                     let w = self.prefs.settings.lights;
                     st("", FAINT, Some(lights::name(w).to_owned()))
+                }
+                View::Logic | View::Flash => {
+                    let (word, color) = logic::word(&self.probe);
+                    st(word, color, None)
                 }
                 View::Camera => {
                     let (word, color) = camera::word(&self.camera);

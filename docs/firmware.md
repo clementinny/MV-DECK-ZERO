@@ -1,12 +1,13 @@
 # MV-DECK ZERO · Controller firmware
 
-**Status: all three images build for the real targets in CI. None has run on hardware yet.** Nothing here claims a physical result until the bench checklist below records one.
+**Status: all four images build for the real targets in CI. None has run on hardware yet.** Nothing here claims a physical result until the bench checklist below records one.
 
-The two controllers are written in Rust and link the same [wire-format crate](../protocol/) as the Linux tools, so the bytes on the wire come from one implementation. The format and the transport decisions are in [protocol.md](protocol.md).
+The controllers are written in Rust and link the same [wire-format crate](../protocol/) as the Linux tools, so the bytes on the wire come from one implementation. The format and the transport decisions are in [protocol.md](protocol.md).
 
 | Controller | Folder | Toolchain | Image |
 | --- | --- | --- | --- |
 | U14 RP2040-Zero, panel | [`firmware/panel-rp2040`](../firmware/panel-rp2040/) | stable Rust, `thumbv6m-none-eabi`, [Embassy](https://embassy.dev) | about 44 KB, UF2 |
+| U10 RP2040-Zero, probe board | [`firmware/probe-rp2040`](../firmware/probe-rp2040/) | as U14 | 48 KB, UF2; 208 of 264 KB of memory |
 | U20 ESP32-WROOM-32UE, radio and sensors | [`firmware/sensor-esp32`](../firmware/sensor-esp32/) | esp-rs Xtensa Rust 1.100.0.0, Espressif GCC 16.2.0 linker, [esp-hal](https://github.com/esp-rs/esp-hal) 1.3 | `espflash save-image` produces a 189 KB application image |
 | U17 ESP32-S3-CAM, camera | [`firmware/camera-esp32s3`](../firmware/camera-esp32s3/) | as U20, for `xtensa-esp32s3-none-elf` | 166 KB application image |
 
@@ -122,6 +123,20 @@ The published bootloader does not go back by itself, so the program does: its fi
 
 **Chip revision:** the board's ESP32-WROOM-32UE has a chip of revision 3, which `esp-hal` supports. The program also accepts revision 1, so that it runs on the older ESP32-WROOM-32U development board; `esp-hal` does not support that one. The emulator can only imitate revision 3.
 
+## Probe board (RP2040-Zero on MVZ-PROBE)
+
+[`firmware/probe-rp2040`](../firmware/probe-rp2040/) listens to eight lines of an unknown circuit and reads SPI flash chips, for the applications Logic and Flash. It is a second RP2040-Zero with a USB device of its own (1209:0002, a test identifier) and small messages of its own, in [`protocol/src/probe.rs`](../protocol/src/probe.rs), because it moves far more data than a controller link. Each has a CRC-16, and each transfer a CRC-32.
+
+- **Capture:** eight lines at once, 10 000 to 25 million samples a second, up to 196 608 samples, at once or after an edge on any line. A state machine takes the samples and a DMA channel stores them, so the processor cannot disturb the rhythm.
+- **Flash:** the commands 0xAB (wake), 0x9F (who are you), 0x03 and 0x13 (read) at 7.8 MHz. **There is no command that writes or erases.** The computer reads in parts of 64 KB, repeats a damaged one, reads everything twice and compares.
+- **The circuit's voltage decides.** Every 5 ms the program measures VT. Below 1.65 V no line works, and above 3.7 V the flash chip's lines stay quiet.
+- **Target supply:** off at every start. Refused when the circuit has more than 0.3 V of its own. 1.8 V first, 3.3 V only from there and only after the person has said yes. Off again when VT falls below nine tenths of it, which means too much current.
+- **Silence:** when the computer says nothing for a second, the job ends, the supply goes off and all lines listen.
+
+These rules are one piece of code, `probe::Guard`, which the firmware and the simulated board share and which is tested on a workstation. The program does not act as an SWD debug probe yet.
+
+The image is `mv-deck-probe-uf2` in CI, 48 KB. It goes onto the module like the panel's, before the module is soldered in: later its BOOT key is hard to reach.
+
 ## Camera (ESP32-S3-CAM)
 
 The board becomes a USB camera (UVC, Motion JPEG) that Linux and Windows know without a driver. The Camera application then finds it like any webcam. It shares no wire with the deck but USB, and has no link to the controllers.
@@ -209,3 +224,4 @@ Record the board revision, firmware commit and date with each result. None of th
 | B40 | Camera | First with any USB webcam in a free port of the deck. Open Camera and wait for the picture. Time how long it takes, hold still, enlarge a solder joint, turn the picture and take a photo; open it in Files. Leave the page and watch the webcam's own light. Pull the plug while the picture is on and put it back. Read the processor's load in Diagnostics with the page open. Do the same with the ESP32-S3-CAM once B42 has passed, with the RTL-SDR receiving at the same time. | The picture comes within 6 s and is less than half a second late. The photo looks as the picture did. The webcam's light goes off when the page is left. After the plug is back the picture returns by itself within 10 s. The load rises by less than 30 % of one core, and the receiver loses nothing. |
 | B41 | Running lights | Solder a thin wire to the point GP17 on the back of the RP2040-Zero before it goes into its place, and lead it to J154. With no strip connected measure J155 pin 3: 0 V at rest, 5 V after choosing Steady in Lights. Connect the strip in the order GND, data, 5 V, entering at the top left corner. Try every effect and every colour. Measure the strip's current with White, Steady and 100 %. Close the application. Switch the deck off and on and watch the lights until the application is there. Then open Spectrum with the RTL-SDR and compare its noise with the lights running and dark. In Lights open List and play every pattern. Trip a protection of the DC supply. | The lights run clockwise from the top left corner, and the colours are the ones named. The current stays below 0.4 A and the strip is only warm. After switching on, two cyan lights leave the middle of the top and meet at the bottom, the edge glows once in magenta, and a faint light goes round until the application takes over. They are dark within 4 s after the application ends, going out from the bottom to the top. While the receiver runs they are dark by themselves. A tripped protection makes them blink red. |
 | B42 | The deck's own camera | Put the program on the board through the socket that Windows shows as a serial port, then connect the other socket. Read the camera's name in the Camera page: it ends with the image sensor's name. If it ends with no sensor, read the serial port at 115200 baud and look at the pins in main.rs. Aim at a solder joint and turn the lens until it is sharp. Measure the supply current with the page open and closed. Leave the page for ten seconds and come back. Read the frames per second that ffmpeg reports for 640 by 480, 1024 by 768 and 1600 by 1200. | The picture comes within 6 s, in true colours and without torn lines, and comes back after the page was left. The current falls within 5 s after the page is closed. At least 8 pictures a second at 640 by 480. Note the sensor, the current and the three rates. |
+| B43 | Probe board | Without the module in its place, feed 5 V into J3 from a supply limited to 100 mA and measure +5V, HUB33 and VT: 5 V, 3.3 V and 0 V. Then the module, its short cable and its program. VT stays 0 V while it starts, while BOOT is held and when its cable is pulled. In Flash press Give 1.8 V with nothing on the clip, then Give 3.3 V, and measure VT each time. Hold a 10 ohm resistor from VT to GND: the supply goes off within half a second. Give a battery's 3 V to VT: the supply must refuse. In Logic capture the 1 kHz of the signal generator at every rate and compare its period, then a serial line of known text at 1.8, 3.3 and 5 V. Last a flash chip that a second programmer has read: compare the two files. | VT is 1.75 to 1.85 V and 3.2 to 3.4 V, and off in every state named. A short circuit and a circuit with its own voltage are refused and named on the page. The period is right within 0.1 %, no sample is lost at 25 MHz, and the text is understood at all three voltages. The two files of the flash chip are equal. |

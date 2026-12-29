@@ -4,7 +4,8 @@
 # Usage: desktop/packaging/build-stick.sh DEB_DIR FIRMWARE_DIR OUT_DIR
 #   DEB_DIR       holds mv-deck_<version>_arm64.deb, and others that belong on the stick
 #   FIRMWARE_DIR  holds mv-deck-panel.uf2, mv-deck-sensor-merged.bin and,
-#                 if it was built, mv-deck-camera-merged.bin
+#                 if they were built, mv-deck-camera-merged.bin and
+#                 mv-deck-probe.uf2
 #   OUT_DIR       where to write mv-deck-stick.zip
 set -eu
 debs=$1 firmware=$2 out=$3
@@ -15,6 +16,7 @@ mkdir -p "$folder" "$out"
 cp "$debs"/mv-deck_*.deb "$folder/"
 cp "$firmware/mv-deck-panel.uf2" "$firmware/mv-deck-sensor-merged.bin" "$folder/"
 [ ! -e "$firmware/mv-deck-camera-merged.bin" ] || cp "$firmware/mv-deck-camera-merged.bin" "$folder/"
+[ ! -e "$firmware/mv-deck-probe.uf2" ] || cp "$firmware/mv-deck-probe.uf2" "$folder/"
 cp desktop/packaging/stick/install.sh "$folder/"
 # Notepad on Windows shows lines apart only with a carriage return.
 sed 's/$/\r/' desktop/packaging/stick/CITESTE.txt >"$folder/CITESTE.txt"

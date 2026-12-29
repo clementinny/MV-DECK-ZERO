@@ -17,6 +17,7 @@ What could go wrong when somebody else has a hand in it, what the software does 
 | A picture on a USB stick | A small PNG that claims to be huge and fills the memory | Its size is read first; over 2048 pixels a side or 16 MB it is not opened |
 | A USB camera | Its name or its pictures as an attack | Its name is only shown. `ffmpeg` decodes the pictures in a process of its own, with the rights of the user |
 | The deck's camera | Being filmed without noticing | It is on only while its page is open, and off behind the lock |
+| A circuit on the probe board, and what is read from it | Damage to the circuit; a harmful file in the memory | The board only listens, or reads; it knows no command that writes to a chip. What was read is searched for known signs and saved, never opened or run |
 | A controller with foreign firmware | Wild values and frames | In the same test. Outputs still need their own confirmation, and their limits are in the ESP32 |
 
 ## The screen lock

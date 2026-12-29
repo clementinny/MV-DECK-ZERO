@@ -1104,6 +1104,45 @@ impl Shell {
         self.lights.drive(link, Instant::now());
     }
 
+    pub fn probe_command(&mut self, c: crate::model::ProbeCommand) {
+        use crate::model::ProbeCommand as C;
+        let p = &mut self.probe;
+        match c {
+            C::Example(on) => p.show_example(on),
+            C::Rate(r) => p.rate = usize::from(r).min(mv_deck::probe::RATES.len() - 1),
+            C::Trigger => p.next_trigger(),
+            C::Edge => p.turn_edge(),
+            C::Capture if p.busy || p.status.is_none() => {}
+            C::Capture => p.start(),
+            C::Stop => p.stop(),
+            C::Look(k) => p.look_for(k),
+            C::Zoom(n) => p.zoom(n),
+            C::Slide(n) => p.slide(n),
+            C::Whole => p.whole(),
+            C::Supply(l) => p.supply(l),
+            C::AskHigh(on) => p.ask_high = on,
+            C::Identify => p.identify(),
+            C::Read => p.read(),
+            C::Save => {
+                if let Some(c) = &p.capture {
+                    let hardware = !c.example;
+                    let vcd = mv_deck::logic::vcd(c);
+                    let csv = (!p.decoded.is_empty()).then(|| mv_deck::logic::csv(c, &p.decoded));
+                    if let Some(csv) = csv {
+                        self.save_csv("logic", hardware, &csv);
+                    }
+                    self.save_text("logic", "vcd", hardware, &vcd);
+                }
+            }
+            C::SaveFlash => {
+                if let Some(r) = &p.reading {
+                    let (hardware, data) = (!p.example, r.data.clone());
+                    self.save_bytes("flash", "bin", hardware, &data);
+                }
+            }
+        }
+    }
+
     pub(super) fn camera_command(&mut self, c: crate::model::CameraCommand) {
         use crate::model::CameraCommand as C;
         let cam = &mut self.camera;
