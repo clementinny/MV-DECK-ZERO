@@ -1062,6 +1062,15 @@ impl Shell {
             testing: self.link_test.running,
             networks: !self.wifi.networks().is_empty(),
             searching: self.bluetooth.searching().is_some(),
+            captures: self.probe.captures,
+            memories: self.probe.memories,
+            chip: self.probe.chip.is_some() || self.probe.debug.is_some(),
+            halted: self
+                .probe
+                .debug
+                .as_ref()
+                .is_some_and(|d| d.state != mv_deck::cortex::State::Running),
+            probe_trouble: self.probe.trouble(),
             caught: self.events.done.len(),
             locked: self.lock.locked(),
             job: self.prefs.settings.job.clone(),
@@ -1072,7 +1081,10 @@ impl Shell {
             ),
             on_air: on(subsystem::FM_TRANSMITTER, fm::ON)
                 || real().any(|l| l.devices.armed().is_some()),
-            work: copy.or(sent).map(|p| (p * 100.0) as i32),
+            work: copy
+                .or(sent)
+                .or(self.probe.reading_part())
+                .map(|p| (p * 100.0) as i32),
             battery,
         }
     }
@@ -1188,12 +1200,16 @@ impl Shell {
 
     /// Shake the deck for a press or a new alarm.
     pub(super) fn feel(&mut self, now: f64, press: bool) {
-        let alarm = self.power.asks() || self.links().any(crate::haptics::tripped);
-        // The motor would tilt the bubble, be heard by the microphone, or
-        // come between the parts of a new program.
+        let alarm =
+            self.power.asks() || self.links().any(crate::haptics::tripped) || self.probe.trouble();
+        // A chip's memory is there, and the hands may leave the clip.
+        let press = press | self.haptics.read(self.probe.memories);
+        // The motor would tilt the bubble, be heard by the microphone, come
+        // between the parts of a new program, or shake a clip off its chip.
         let quiet = self.app.view == crate::model::View::Tilt
             || self.onair.player.is_some()
-            || self.updates.busy();
+            || self.updates.busy()
+            || self.probe.reading_part().is_some();
         let Some(effect) = self.haptics.effect(now, press, alarm, quiet) else {
             return;
         };

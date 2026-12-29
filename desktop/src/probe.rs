@@ -487,6 +487,9 @@ pub struct Probe {
     /// The second of two readings runs.
     pub second: bool,
     pub note: Option<Note>,
+    /// Captures, and memories read, since the start.
+    pub captures: u64,
+    pub memories: u64,
 
     /// Index into [`RATES`].
     pub rate: usize,
@@ -523,6 +526,8 @@ impl Default for Probe {
             progress: None,
             second: false,
             note: None,
+            captures: 0,
+            memories: 0,
             rate: 4,
             trigger: None,
             only: None,
@@ -603,9 +608,15 @@ impl Probe {
                 (self.busy, self.progress) = (busy, progress);
                 self.second = second;
             }
-            Seen::Reading(r) => self.reading = Some(r),
+            Seen::Reading(r) => {
+                self.memories += 1;
+                self.reading = Some(r);
+            }
             Seen::Note(n) => self.note = Some(n),
-            Seen::Dump(from, data) => self.dump = Some((from, data)),
+            Seen::Dump(from, data) => {
+                self.memories += 1;
+                self.dump = Some((from, data));
+            }
             Seen::Debug(d) => {
                 if let (None, Some(d)) = (&self.debug, &d) {
                     self.met(&d.target);
@@ -663,6 +674,31 @@ impl Probe {
         self.decoded.clear();
     }
 
+    /// Something the person has to look at: the circuit, the clip or a cable.
+    pub fn trouble(&self) -> bool {
+        let said = matches!(
+            self.note,
+            Some(Note::Broken | Note::No(Why::Overload | Why::TooHigh))
+        );
+        let differ = |r: &Reading| r.compared != Compared::Same;
+        self.worker.is_some() && (said || self.reading.as_ref().is_some_and(differ))
+    }
+
+    /// A chip's memory is being read, through a clip or hooks that must not
+    /// be shaken. How far it is, 0 to 1.
+    pub fn reading_part(&self) -> Option<f32> {
+        if !self.busy || self.page == Page::Logic {
+            return None;
+        }
+        let (have, all) = self.progress.unwrap_or((0, 1));
+        let part = have as f32 / all.max(1) as f32;
+        Some(match self.page {
+            // Two readings are one work.
+            Page::Flash => (part + f32::from(u8::from(self.second))) / 2.0,
+            _ => part,
+        })
+    }
+
     pub fn vt(&self) -> u16 {
         self.status.map_or(0, |s| s.vt)
     }
@@ -710,6 +746,7 @@ impl Probe {
     }
 
     fn show(&mut self, c: Capture) {
+        self.captures += 1;
         self.window = Window {
             from: 0.0,
             span: c.samples.len() as f64,

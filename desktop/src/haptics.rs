@@ -1,5 +1,6 @@
 //! When the deck shakes: a click for every press the application accepts,
-//! and a warning when a protection trips or the battery is nearly empty.
+//! when the memory of a chip has been read, and a warning when a protection
+//! trips, the battery is nearly empty or the probe board needs a look.
 //! Turning the dial gives nothing: it has its own detents.
 use crate::live::Live;
 use crate::model::Action;
@@ -18,6 +19,8 @@ pub struct Haptics {
     until: f64,
     /// A protection had tripped, or the battery panel was open.
     alarmed: bool,
+    /// Memories of chips read so far.
+    memories: u64,
 }
 
 /// Did somebody press something?
@@ -32,6 +35,11 @@ pub fn tripped(l: &Live) -> bool {
 }
 
 impl Haptics {
+    /// Has another memory been read?
+    pub fn read(&mut self, memories: u64) -> bool {
+        std::mem::replace(&mut self.memories, memories) < memories
+    }
+
     /// The effect to play now, if any. `quiet` while shaking would spoil a
     /// measurement or a recording.
     pub fn effect(&mut self, now: f64, press: bool, alarm: bool, quiet: bool) -> Option<u8> {
@@ -61,6 +69,13 @@ mod tests {
         assert!(pressed(&[Action::Scrub(1), Action::Show(View::Home)]));
         assert!(!pressed(&[Action::Scrub(1), Action::Scrub(-3)]));
         assert!(!pressed(&[]));
+    }
+
+    #[test]
+    fn a_memory_that_was_read_is_felt_once() {
+        let mut h = Haptics::default();
+        let felt = [0, 1, 1, 3, 3].map(|n| h.read(n));
+        assert_eq!(felt, [false, true, false, true, false]);
     }
 
     #[test]
