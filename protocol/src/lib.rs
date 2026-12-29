@@ -20,6 +20,7 @@ pub mod lights;
 pub mod nfc;
 pub mod onair;
 pub mod power;
+pub mod probe;
 pub mod radio;
 pub mod tone;
 pub mod transmit;

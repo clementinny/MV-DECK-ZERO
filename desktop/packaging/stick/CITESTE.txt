@@ -16,5 +16,7 @@ Ce mai e aici:
                               bagi in USB si copiezi fisierul pe discul RPI-RP2.
 - mv-deck-sensor-merged.bin   programul pentru ESP32, la adresa 0x0, prima data.
 - mv-deck-camera-merged.bin   programul pentru camera ESP32-S3, la adresa 0x0.
+- mv-deck-probe.uf2           programul pentru placa PROBE, la fel ca primul. Alt fisier,
+                              alt RP2040-Zero: nu le incurca.
 
 Daca ceva nu merge, poti rula install.sh din nou. Nu sterge nimic.

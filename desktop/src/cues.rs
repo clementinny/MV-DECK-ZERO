@@ -5,7 +5,7 @@
 use crate::i18n::t as tr;
 use crate::model::View;
 use mv_deck::protocol::lights::{
-    colour::{CYAN, GREEN, MAGENTA, NEON, RED, WHITE, YELLOW},
+    colour::{CYAN, GREEN, MAGENTA, NEON, ORANGE, RED, WHITE, YELLOW},
     shape::{FALL, GLOW, HOLD, RISE, ROUND, SWEEP, TWICE},
     Cue,
 };
@@ -23,7 +23,8 @@ const PLUGGED_S: f64 = 6.0;
 
 /// The mark of an application. Its colour tells the kind: yellow for power,
 /// green for measuring, magenta for signals, cyan for links, all colours for
-/// place and time, white for files, red for the deck itself.
+/// place and time, white for files, red for the deck
+/// itself, orange for looking into other circuits.
 pub fn mark(v: View) -> Cue {
     let (s, c) = match v {
         View::Home => return Cue::NONE,
@@ -55,6 +56,8 @@ pub fn mark(v: View) -> Cue {
         View::Sources => (FALL, WHITE),
         View::Jobs => (ROUND, WHITE),
         View::Camera => (GLOW, WHITE),
+        View::Logic => (SWEEP, ORANGE),
+        View::Flash => (RISE, ORANGE),
         View::Dashboard | View::Replay | View::Compare => (SWEEP, WHITE),
         View::Screen | View::Settings => (RISE, RED),
         View::Lock => (FALL, RED),

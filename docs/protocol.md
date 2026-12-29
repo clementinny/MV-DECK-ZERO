@@ -13,7 +13,7 @@ The host side implements framing, the session rules and time alignment, and the 
 | U14 RP2040 panel controller → NanoPi | USB CDC interface, alongside HID | both |
 | U20 ESP32 radio and sensor controller → NanoPi | UART, proposed UART6 | both |
 
-Both links carry the same frames and message types. The protocol is for low-rate control and telemetry, up to a few hundred frames per second. Camera video, SDR samples and raw audio never travel on it.
+Both links carry the same frames and message types. The protocol is for low-rate control and telemetry, up to a few hundred frames per second. Camera video, SDR samples and raw audio never travel on it. The probe board has [messages of its own](firmware.md#probe-board-rp2040-zero-on-mvz-probe).
 
 User input from the panel goes over **HID only**. The CDC link reports panel status and never repeats an input event, so a single detent or click cannot arrive twice. The RP2040 enumerates as a composite device: HID keyboard, HID mouse and CDC.
 

@@ -7,7 +7,7 @@ The one list of what the project does and will do. [Architecture, milestones and
 | Status | Features | Meaning |
 | --- | ---: | --- |
 | HARDWARE VALIDATED | 0 | Measured on the real board, with a saved bench report in `docs/bench/`. |
-| IMPLEMENTED | 95 | Written for real use and tested off the board. Where a bench check is named, it has not run on the real part yet. |
+| IMPLEMENTED | 97 | Written for real use and tested off the board. Where a bench check is named, it has not run on the real part yet. |
 | SIMULATED | 4 | Works in the app, but only the simulator can feed it today. |
 | PLANNED | 2 | Agreed, not built. |
 | OPTIONAL | 5 | Only if the final hardware includes it. Not built. |
@@ -22,6 +22,8 @@ The one list of what the project does and will do. [Architecture, milestones and
 | PLT-DISPLAY | 1024 × 600 interface by touch, pad, dial and keyboard | IMPLEMENTED | M10 | HW-02 |  | [mod.rs](../desktop/src/ui/mod.rs) | Panel brightness and daylight legibility unknown |
 | PLT-BACKLIGHT | Screen brightness and sleep | IMPLEMENTED | M23 | HW-23 | B38 | [screen.rs](../desktop/src/screen.rs), [screen.rs](../desktop/src/ui/screen.rs), [screen.rs](../firmware/drivers/src/screen.rs) | Whether the ordered screen takes its brightness over HDMI is not known |
 | PLT-CAMERA | Camera: live picture, enlarged, held or saved as a photo | IMPLEMENTED | M23 |  | B40 | [camera.rs](../desktop/src/camera.rs), [camera.rs](../desktop/src/ui/camera.rs) | Works with any USB camera on Linux |
+| PLT-LOGIC | Logic: signals of unknown circuits, with UART, I²C and SPI | IMPLEMENTED | M24 |  | B43 | [logic.rs](../rust/logic.rs), [probe.rs](../desktop/src/probe.rs), [logic.rs](../desktop/src/ui/logic.rs), [main.rs](../firmware/probe-rp2040/src/main.rs) | Needs the probe board; tried on an invented circuit only |
+| PLT-FLASH | Flash: SPI flash chips read twice and compared, never written | IMPLEMENTED | M24 |  | B43 | [flash.rs](../rust/flash.rs), [probe.rs](../protocol/src/probe.rs), [flash.rs](../desktop/src/ui/flash.rs), [main.rs](../firmware/probe-rp2040/src/main.rs) | Needs the probe board; tried on an invented chip only |
 | PLT-CAMFW | Program for the ESP32-S3-CAM that makes it a USB camera | IMPLEMENTED | M23 |  | B42 | [main.rs](../firmware/camera-esp32s3/src/main.rs), [sensor.rs](../firmware/camera-logic/src/sensor.rs) | On the second small hub without any pins |
 | PLT-LIGHTS | Running lights round the edge | IMPLEMENTED | M23 |  | B41 | [lights.rs](../protocol/src/lights.rs), [strip.rs](../firmware/panel-rp2040/src/strip.rs), [lights.rs](../desktop/src/lights.rs) | Drawn on MVZ-MAIN; the strip is ordered |
 

@@ -53,7 +53,9 @@ pub mod colour {
     pub const GREEN: i32 = 4;
     pub const RED: i32 = 5;
     pub const WHITE: i32 = 6;
-    pub const LAST: i32 = WHITE;
+    /// Only in patterns; the page does not offer it.
+    pub const ORANGE: i32 = 7;
+    pub const LAST: i32 = ORANGE;
 }
 
 /// While the deck starts: two lights leave the middle of the top and meet in
@@ -78,6 +80,7 @@ pub const fn palette(c: i32) -> [Rgb; 4] {
         colour::YELLOW => [[255, 190, 0]; 4],
         colour::GREEN => [[0, 255, 50]; 4],
         colour::RED => [[255, 0, 0]; 4],
+        colour::ORANGE => [[255, 70, 0]; 4],
         _ => [[255, 200, 160]; 4],
     }
 }
@@ -500,7 +503,7 @@ mod tests {
         for (field, bad) in [
             (f::EFFECT, 6),
             (f::EFFECT, -1),
-            (f::COLOUR, 7),
+            (f::COLOUR, colour::LAST + 1),
             (f::BRIGHTNESS, 0),
             (f::BRIGHTNESS, 101),
             (f::SPEED, 0),
@@ -574,7 +577,15 @@ mod tests {
             }
         }
         assert_eq!(Cue::parse(0), Some(Cue::NONE));
-        for bad in [7, 15, 18, 7 << 8 | 1, 101 << 16 | 16, 1 << 24 | 1, -1] {
+        for bad in [
+            7,
+            15,
+            18,
+            (colour::LAST + 1) << 8 | 1,
+            101 << 16 | 16,
+            1 << 24 | 1,
+            -1,
+        ] {
             assert_eq!(Cue::parse(bad), None, "{bad}");
         }
         // It is no part of the wish.

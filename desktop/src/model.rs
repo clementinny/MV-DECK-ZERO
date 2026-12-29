@@ -334,7 +334,7 @@ pub enum View {
     Modules,
     /// The controllers' programs. Opens from Modules.
     Update,
-    /// Guided bench checklist, B1 to B42.
+    /// Guided bench checklist, B1 to B43.
     Bench,
     /// Serial terminal with NMEA and Modbus decoders.
     Terminal,
@@ -372,6 +372,10 @@ pub enum View {
     Screen,
     /// The deck's camera.
     Camera,
+    /// The probe board: signals of an unknown circuit.
+    Logic,
+    /// The probe board: the memory of an SPI flash chip.
+    Flash,
     /// The running lights round the edge.
     Lights,
     /// The PIN and when it locks.
@@ -389,7 +393,7 @@ pub enum View {
 impl View {
     /// The Replay application's own tabs.
     pub const REPLAY_TABS: [Self; 3] = [Self::Dashboard, Self::Replay, Self::Compare];
-    pub const EVERY: [Self; 41] = [
+    pub const EVERY: [Self; 43] = [
         Self::Home,
         Self::Dashboard,
         Self::Replay,
@@ -424,6 +428,8 @@ impl View {
         Self::CalBook,
         Self::Screen,
         Self::Camera,
+        Self::Logic,
+        Self::Flash,
         Self::Lights,
         Self::Lock,
         Self::Timeline,
@@ -469,6 +475,8 @@ impl View {
             Self::CalBook => tr("Calibrations"),
             Self::Screen => tr("Screen"),
             Self::Camera => tr("Camera"),
+            Self::Logic => tr("Logic"),
+            Self::Flash => tr("Flash"),
             Self::Lights => tr("Lights"),
             Self::Lock => tr("Lock"),
             Self::Timeline => tr("Timeline"),
@@ -516,6 +524,8 @@ impl View {
             Self::CalBook => "calibrations",
             Self::Screen => "screen",
             Self::Camera => "camera",
+            Self::Logic => "logic",
+            Self::Flash => "flash",
             Self::Lights => "lights",
             Self::Lock => "lock",
             Self::Timeline => "timeline",
@@ -540,7 +550,7 @@ impl View {
 
 /// Launcher entries, top to bottom. Compare opens from Replay; Settings has
 /// the gear in the top bar.
-pub const TILES: [View; 34] = [
+pub const TILES: [View; 36] = [
     View::Dashboard,
     View::Bench,
     View::Live,
@@ -557,6 +567,8 @@ pub const TILES: [View; 34] = [
     View::Clock,
     View::Battery,
     View::Terminal,
+    View::Logic,
+    View::Flash,
     View::Can,
     View::Radio,
     View::LinkTest,
@@ -644,6 +656,7 @@ pub enum Action {
     Lock(LockCommand),
     Screen(ScreenCommand),
     Camera(CameraCommand),
+    Probe(ProbeCommand),
     Lights(LightsCommand),
     Bluetooth(BluetoothCommand),
     Terminal(TerminalCommand),
@@ -741,6 +754,34 @@ pub enum LightsCommand {
     List(Option<u8>),
     /// Play a pattern, `Cue::code`.
     Try(i32),
+}
+
+/// Requests from the pages of the probe board, Logic and Flash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbeCommand {
+    Example(bool),
+    /// Index into the list of sample rates.
+    Rate(u8),
+    /// The next line whose edge starts a capture, or none.
+    Trigger,
+    Edge,
+    Capture,
+    Stop,
+    /// One protocol only, or all.
+    Look(Option<mv_deck::logic::Kind>),
+    /// Positive: closer.
+    Zoom(i32),
+    /// In thousandths of what is shown.
+    Slide(i32),
+    Whole,
+    /// The capture, and what was understood.
+    Save,
+    Supply(mv_deck::probe::Level),
+    /// 3.3 V has to be confirmed.
+    AskHigh(bool),
+    Identify,
+    Read,
+    SaveFlash,
 }
 
 /// Requests from the camera's page.
@@ -988,6 +1029,7 @@ pub enum Effect {
     Lock(LockCommand),
     Screen(ScreenCommand),
     Camera(CameraCommand),
+    Probe(ProbeCommand),
     Lights(LightsCommand),
     Bluetooth(BluetoothCommand),
     Terminal(TerminalCommand),
@@ -1490,6 +1532,7 @@ impl App {
             Action::Lock(c) => return Effect::Lock(c),
             Action::Screen(c) => return Effect::Screen(c),
             Action::Camera(c) => return Effect::Camera(c),
+            Action::Probe(c) => return Effect::Probe(c),
             Action::Lights(c) => return Effect::Lights(c),
             Action::Bluetooth(c) => return Effect::Bluetooth(c),
             Action::Terminal(c) => return Effect::Terminal(c),
@@ -1555,6 +1598,12 @@ impl App {
             Action::TogglePlay if self.view == View::Gps => return Effect::Gps(GpsCommand::Toggle),
             Action::Scrub(n) if self.view == View::Lights => {
                 return Effect::Lights(LightsCommand::Step(n));
+            }
+            Action::Scrub(n) if self.view == View::Logic => {
+                return Effect::Probe(ProbeCommand::Zoom(n));
+            }
+            Action::TogglePlay if self.view == View::Logic => {
+                return Effect::Probe(ProbeCommand::Capture);
             }
             Action::Scrub(n) if self.view == View::Camera => {
                 return Effect::Camera(CameraCommand::ZoomBy(n));

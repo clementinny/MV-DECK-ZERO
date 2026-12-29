@@ -317,6 +317,9 @@ impl Shell {
                 }
             }
             View::Camera => empty(tr("The camera is on only while its page is open.")),
+            View::Logic | View::Flash => {
+                empty(tr("The probe board works only while its page is open."))
+            }
             View::Screen => {
                 let s = &self.prefs.settings;
                 let after = |m: u16| match m {

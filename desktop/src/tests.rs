@@ -1465,7 +1465,7 @@ fn bench_checklist_by_touch_and_pad_with_a_saved_report() {
     h.run_steps(2);
     let saved = h.state().bench.saved.clone().unwrap().unwrap();
     let text = std::fs::read_to_string(&saved).unwrap();
-    assert!(text.contains("1 pass · 1 fail · 0 skipped · 40 untested"));
+    assert!(text.contains("1 pass · 1 fail · 0 skipped · 41 untested"));
     assert!(text.contains("## B9 · Reboot · FAIL"));
     assert!(text.contains("MV-DECK ZERO doctor"));
     h.state_mut().live.stop();
@@ -3253,6 +3253,36 @@ fn every_control_in_every_state_has_an_explanation() {
         check(&mut h, View::Camera, &[camera(Mc::Example(false))]);
         h.state_mut().camera.found = vec![one.clone(), one];
         check(&mut h, View::Camera, &[]);
+        {
+            use crate::model::ProbeCommand as Bc;
+            use mv_deck::probe::Level;
+            let probe = Action::Probe;
+            check(&mut h, View::Logic, &[probe(Bc::Example(true))]);
+            wait_for(&mut h, 5_000, |s| s.probe.status.is_some());
+            check(&mut h, View::Logic, &[probe(Bc::Trigger)]);
+            check(&mut h, View::Logic, &[probe(Bc::Edge)]);
+            for _ in 0..8 {
+                h.state_mut().probe_command(Bc::Trigger);
+            }
+            check(&mut h, View::Logic, &[probe(Bc::Capture)]);
+            wait_for(&mut h, 20_000, |s| s.probe.capture.is_some());
+            check(&mut h, View::Logic, &[]);
+            check(&mut h, View::Flash, &[]);
+            wait_for(&mut h, 5_000, |s| s.probe.vt() == 0);
+            check(&mut h, View::Flash, &[probe(Bc::Supply(Level::Low))]);
+            wait_for(&mut h, 5_000, |s| s.probe.vt() == 1_800);
+            check(&mut h, View::Flash, &[]);
+            check(&mut h, View::Flash, &[probe(Bc::AskHigh(true))]);
+            check(&mut h, View::Flash, &[probe(Bc::Supply(Level::High))]);
+            wait_for(&mut h, 5_000, |s| s.probe.vt() == 3_300);
+            check(&mut h, View::Flash, &[probe(Bc::Identify)]);
+            wait_for(&mut h, 5_000, |s| s.probe.chip.is_some());
+            check(&mut h, View::Flash, &[]);
+            check(&mut h, View::Flash, &[probe(Bc::Read)]);
+            wait_for(&mut h, 30_000, |s| s.probe.reading.is_some());
+            check(&mut h, View::Flash, &[]);
+            check(&mut h, View::Flash, &[probe(Bc::Example(false))]);
+        }
         use crate::model::WifiCommand as Wc;
         let wifi = Action::Wifi;
         check(&mut h, View::Wifi, &[wifi(Wc::Example(true))]);
@@ -4330,6 +4360,96 @@ fn the_lights_follow_the_page_and_go_dark_for_the_battery() {
     wait_for(&mut h, 25_000, |s| is(s, f::EFFECT) == Some(effect::OFF));
     assert_eq!(h.state().prefs.settings.lights.effect, effect::RUN);
     h.state_mut().live.stop();
+}
+
+#[test]
+fn logic_captures_shows_and_saves_what_was_said() {
+    use crate::model::ProbeCommand as Bc;
+    let dir = temp_settings("logic");
+    let mut h = harness();
+    h.state_mut().prefs.settings.captures_dir = Some(dir.clone());
+    h.state_mut().app.apply(Action::Show(View::Logic));
+    h.run_steps(2);
+    on_screen(&h, "NO PROBE BOARD");
+    h.get_by_label("Show an example").click();
+    wait_for(&mut h, 5_000, |s| s.probe.status.is_some());
+    on_screen(&h, "INVENTED CIRCUIT");
+    on_screen(&h, "VT 3.30 V");
+    // OK on the pad captures too.
+    h.get_by_label("Capture").click();
+    wait_for(&mut h, 20_000, |s| s.probe.capture.is_some());
+    h.run_steps(2);
+    on_screen(&h, "I²C · SPI · UART D6 115200 baud");
+    let span = h.state().probe.window.span;
+    h.state_mut().probe_command(Bc::Zoom(2));
+    assert!(h.state().probe.window.span < span, "the dial goes closer");
+    h.get_by_label("SPI").click();
+    h.run_steps(2);
+    assert_eq!(h.state().probe.decoded.len(), 1);
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|f| f.file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files.iter().all(|f| f.starts_with("logic-simulated-")));
+    // Elsewhere the board is let go, and the capture stays.
+    h.state_mut().app.apply(Action::Show(View::Home));
+    h.run_steps(2);
+    assert!(h.state().probe.status.is_none() && h.state().probe.capture.is_some());
+    h.state_mut().probe_command(Bc::Example(false));
+    assert!(h.state().probe.capture.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn flash_feeds_asks_reads_twice_and_saves() {
+    let dir = temp_settings("flash");
+    let mut h = harness();
+    h.state_mut().prefs.settings.captures_dir = Some(dir.clone());
+    h.state_mut().app.apply(Action::Show(View::Flash));
+    h.run_steps(2);
+    h.get_by_label("Show an example").click();
+    wait_for(&mut h, 5_000, |s| s.probe.status.is_some_and(|x| x.vt == 0));
+    h.run_steps(2);
+    let press = |h: &mut Harness<'_, Shell>, label: &str| {
+        h.run_steps(2);
+        h.get_by_label(label).click();
+        h.run_steps(2);
+    };
+    press(&mut h, "Give 1.8 V");
+    wait_for(&mut h, 5_000, |s| s.probe.vt() == 1_800);
+    press(&mut h, "Look for the chip");
+    wait_for(&mut h, 5_000, |s| s.probe.note.is_some());
+    h.run_steps(2);
+    on_screen(
+        &h,
+        "No chip answers. Look at the clip: the red wire belongs to the dot on the chip.",
+    );
+    // 3.3 V only after a yes.
+    press(&mut h, "Give 3.3 V");
+    assert_eq!(h.state().probe.vt(), 1_800);
+    press(&mut h, "No");
+    press(&mut h, "Give 3.3 V");
+    press(&mut h, "Yes, give 3.3 V");
+    wait_for(&mut h, 5_000, |s| s.probe.vt() == 3_300);
+    press(&mut h, "Look for the chip");
+    wait_for(&mut h, 5_000, |s| s.probe.chip.is_some());
+    h.run_steps(2);
+    on_screen(&h, "Winbond · 1 MB");
+    press(&mut h, "Read it twice");
+    wait_for(&mut h, 30_000, |s| s.probe.reading.is_some());
+    h.run_steps(2);
+    on_screen(&h, "Both readings are the same.");
+    press(&mut h, "Save the memory");
+    let file = std::fs::read_dir(&dir).unwrap().flatten().next().unwrap();
+    let name = file.file_name().into_string().unwrap();
+    assert!(name.starts_with("flash-simulated-") && name.ends_with(".bin"));
+    assert_eq!(file.metadata().unwrap().len(), 1 << 20);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -49,6 +49,7 @@ The installer is tried on a clean Ubuntu 24.04 with every change, on a PC, and t
 | `mv-deck-panel.uf2` | the program of the RP2040 panel controller, step 7 |
 | `mv-deck-sensor-merged.bin` | the program of the ESP32 for the first time, step 9 |
 | `mv-deck-camera-merged.bin` | the program of the ESP32-S3 camera |
+| `mv-deck-probe.uf2` | the program of the RP2040-Zero on the probe board, copied like the panel's |
 
 The package holds:
 - `mv-deck`: the application, also listed in the menu as **MV-DECK ZERO**;

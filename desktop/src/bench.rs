@@ -1,4 +1,4 @@
-//! The bench checklist from docs/firmware.md, B1 to B42, as a guided list.
+//! The bench checklist from docs/firmware.md, B1 to B43, as a guided list.
 //!
 //! The person decides every verdict. The app only shows evidence it has
 //! counted itself, and only from links opened on a real serial port: a
@@ -57,7 +57,7 @@ pub struct Check {
     pub evidence: Evidence,
 }
 
-pub const CHECKS: [Check; 42] = [
+pub const CHECKS: [Check; 43] = [
     Check {
         id: "B1",
         title: "RP2040 enumerates on Linux",
@@ -350,6 +350,13 @@ pub const CHECKS: [Check; 42] = [
         title: "The deck's own camera",
         steps: "Put the program on the board through the socket that Windows shows as a serial port, then connect the other socket. Read the camera's name in the Camera page: it ends with the image sensor's name. If it ends with no sensor, read the serial port at 115200 baud and look at the pins in main.rs. Aim at a solder joint and turn the lens until it is sharp. Measure the supply current with the page open and closed. Leave the page for ten seconds and come back. Read the frames per second that ffmpeg reports for 640 by 480, 1024 by 768 and 1600 by 1200.",
         pass: "The picture comes within 6 s, in true colours and without torn lines, and comes back after the page was left. The current falls within 5 s after the page is closed. At least 8 pictures a second at 640 by 480. Note the sensor, the current and the three rates.",
+        evidence: Evidence::None,
+    },
+    Check {
+        id: "B43",
+        title: "Probe board",
+        steps: "Without the module in its place, feed 5 V into J3 from a supply limited to 100 mA and measure +5V, HUB33 and VT: 5 V, 3.3 V and 0 V. Then the module, its short cable and its program. VT stays 0 V while it starts, while BOOT is held and when its cable is pulled. In Flash press Give 1.8 V with nothing on the clip, then Give 3.3 V, and measure VT each time. Hold a 10 ohm resistor from VT to GND: the supply goes off within half a second. Give a battery's 3 V to VT: the supply must refuse. In Logic capture the 1 kHz of the signal generator at every rate and compare its period, then a serial line of known text at 1.8, 3.3 and 5 V. Last a flash chip that a second programmer has read: compare the two files.",
+        pass: "VT is 1.75 to 1.85 V and 3.2 to 3.4 V, and off in every state named. A short circuit and a circuit with its own voltage are refused and named on the page. The period is right within 0.1 %, no sample is lost at 25 MHz, and the text is understood at all three voltages. The two files of the flash chip are equal.",
         evidence: Evidence::None,
     },
 ];
@@ -671,13 +678,13 @@ mod tests {
         assert_eq!(again.entries[6].evidence, ["/dev/ttyS6 · CRC 0   odd"]);
         assert_eq!(again.entries[6].verdict, Verdict::Pass);
         assert_eq!(again.entries[1].verdict, Verdict::Fail);
-        assert_eq!(again.count(Verdict::Untested), 40);
+        assert_eq!(again.count(Verdict::Untested), 41);
         // Back to untested drops the line.
         let mut b = again;
         b.selected = 1;
         b.mark(Verdict::Untested, vec!["ignored".into()], 1)
             .unwrap();
-        assert_eq!(Bench::open(file).count(Verdict::Untested), 41);
+        assert_eq!(Bench::open(file).count(Verdict::Untested), 42);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -695,7 +702,7 @@ mod tests {
         for c in &CHECKS {
             assert!(r.contains(&format!("## {} · {}", c.id, c.title)));
         }
-        assert!(r.contains("0 pass · 0 fail · 1 skipped · 41 untested"));
+        assert!(r.contains("0 pass · 0 fail · 1 skipped · 42 untested"));
         assert!(r.contains("## B10 · Distance · SKIPPED"));
         assert!(r.contains("- no target yet"));
         assert!(r.contains("OK    system     test host"));
