@@ -5,6 +5,9 @@
 //! reads SPI flash chips. **It never writes or erases one**: the only
 //! commands it knows are 0xAB, 0x9F, 0x03 and 0x13.
 //!
+//! It also debugs Arm Cortex-M chips over two wires. Their memory is only
+//! read; `swd::allowed` lists the debug registers that can be written.
+//!
 //! What may be done to the circuit is decided by `probe::Guard`, asked every
 //! 5 ms beside whatever else runs. When the computer falls silent for a
 //! second, the job ends, every line listens and the target supply is off.
@@ -38,9 +41,10 @@ use embassy_usb::Builder;
 use fixed::traits::ToFixed;
 use mv_deck_panel_logic::probe::{capture as program, Start};
 use mv_deck_protocol::probe::{
-    self, flash_line, Down, Guard, Job, Level, Splitter, Status, Trigger, Up, Why, DATA, DEPTH,
-    RATES, WIRE,
+    self, flash_line, swd_line, Down, Guard, Job, Level, Splitter, Status, Trigger, Up, Why, DATA,
+    DEPTH, RATES, WIRE,
 };
+use mv_deck_protocol::swd::{Swd, Wire};
 use mv_deck_protocol::update::crc32;
 use panic_halt as _;
 use static_cell::ConstStaticCell;
@@ -61,6 +65,9 @@ static MARK: &str = concat!("mv-deck-probe firmware ", env!("CARGO_PKG_VERSION")
 const SPI_HZ: u32 = 8_000_000;
 /// Read from the chip at once, while the block before is sent.
 const BLOCK: usize = 17 * DATA;
+/// Half a clock of the debug wires, in cycles of 8 ns: about 1 MHz with what
+/// the program itself takes.
+const HALF_CLOCK: u32 = 40;
 
 static SAMPLES: ConstStaticCell<[u32; DEPTH as usize / 4]> =
     ConstStaticCell::new([0; DEPTH as usize / 4]);
@@ -303,6 +310,12 @@ async fn main(_spawner: Spawner) {
                     Down::FlashRead { from, bytes } => {
                         read(&mut lines, &mut link, blocks, from, bytes).await
                     }
+                    Down::DebugBegin { reset } => {
+                        debug(&mut lines, &mut link, &mut told, reset).await
+                    }
+                    Down::DebugRead { .. } | Down::DebugWrite { .. } | Down::DebugFree => {
+                        Err(Why::NoTarget)
+                    }
                     _ => Ok(()),
                 };
                 lines.release();
@@ -311,22 +324,7 @@ async fn main(_spawner: Spawner) {
                     s.no.set(Some(why));
                 }
             }
-            // From here on nothing is cut short.
-            s.stop.set(false);
-            if s.hello.take() {
-                let hello = Up::Hello {
-                    version: probe::VERSION,
-                    firmware: FIRMWARE,
-                };
-                let _ = link.say(hello).await;
-            }
-            if let Some(why) = s.no.take() {
-                let _ = link.say(Up::No(why)).await;
-            }
-            if millis(told) >= 100 {
-                told = Instant::now();
-                let _ = link.say(Up::Status(status(s))).await;
-            }
+            chores(&mut link, &mut told).await;
             Timer::after_millis(1).await;
         }
     };
@@ -339,6 +337,27 @@ fn status(s: &Shared) -> Status {
         vt: s.vt.get(),
         supply: s.guard.get().level(),
         job: s.job.get(),
+    }
+}
+
+/// What is said between the jobs.
+async fn chores(link: &mut Link<'_>, told: &mut Instant) {
+    let s = link.shared;
+    // From here on nothing is cut short.
+    s.stop.set(false);
+    if s.hello.take() {
+        let hello = Up::Hello {
+            version: probe::VERSION,
+            firmware: FIRMWARE,
+        };
+        let _ = link.say(hello).await;
+    }
+    if let Some(why) = s.no.take() {
+        let _ = link.say(Up::No(why)).await;
+    }
+    if millis(*told) >= 100 {
+        *told = Instant::now();
+        let _ = link.say(Up::Status(status(s))).await;
     }
 }
 
@@ -580,5 +599,183 @@ async fn read(
     if good {
         let _ = link.say(Up::Done { bytes, crc }).await;
     }
+    Ok(())
+}
+
+/// The debug wires on the PROBE socket. Before the module takes a line, its
+/// translator stops driving it, and the other way round.
+struct Wires<'a> {
+    clock: Flex<'a>,
+    data: Flex<'a>,
+    reset: Flex<'a>,
+    dirs: &'a mut [Output<'static>; probe::LINES],
+}
+
+impl<'a> Wires<'a> {
+    fn new(l: &'a mut Lines) -> Self {
+        let mut w = Self {
+            clock: Flex::new(l.d0.reborrow()),
+            data: Flex::new(l.d1.reborrow()),
+            reset: Flex::new(l.d2.reborrow()),
+            dirs: &mut l.dirs,
+        };
+        w.clock.set_pull(Pull::Up);
+        w.data.set_pull(Pull::Up);
+        w.reset.set_pull(Pull::Down);
+        w.clock.set_as_input();
+        w.dirs[swd_line::CLOCK].set_high();
+        w.clock.set_high();
+        w.clock.set_as_output();
+        w
+    }
+
+    fn wait() {
+        cortex_m::asm::delay(HALF_CLOCK);
+    }
+}
+
+impl Wire for Wires<'_> {
+    fn put(&mut self, high: bool) {
+        self.data.set_level(high.into());
+        self.clock.set_low();
+        Self::wait();
+        self.clock.set_high();
+        Self::wait();
+    }
+
+    fn get(&mut self) -> bool {
+        self.clock.set_low();
+        Self::wait();
+        let high = self.data.is_high();
+        self.clock.set_high();
+        Self::wait();
+        high
+    }
+
+    fn drive(&mut self, on: bool) {
+        if on {
+            self.dirs[swd_line::DATA].set_high();
+            self.data.set_high();
+            self.data.set_as_output();
+        } else {
+            self.data.set_as_input();
+            self.dirs[swd_line::DATA].set_low();
+        }
+    }
+
+    /// Pulled low or let go, never driven high: the chip has its own pull-up.
+    fn reset(&mut self, on: bool) {
+        if on {
+            self.dirs[swd_line::RESET].set_high();
+            self.reset.set_low();
+            self.reset.set_as_output();
+        } else {
+            self.reset.set_as_input();
+            self.dirs[swd_line::RESET].set_low();
+        }
+    }
+}
+
+/// Serve the chip on the debug wires until the computer has done with it, is
+/// gone, or wants something else. The wires stay taken in between, because a
+/// line that wobbles is a clock to the chip.
+async fn debug(
+    l: &mut Lines,
+    link: &mut Link<'_>,
+    told: &mut Instant,
+    reset: bool,
+) -> Result<(), Why> {
+    let s = link.shared;
+    Guard::listen(s.vt.get())?;
+    let mut chip = Swd::new(Wires::new(l));
+    let mut next = Some(Down::DebugBegin { reset });
+    loop {
+        let done = match next.take() {
+            Some(Down::DebugBegin { reset }) => match chip.begin(reset) {
+                Ok([port, access]) => {
+                    let _ = link.say(Up::Target { port, access }).await;
+                    Ok(())
+                }
+                Err(f) => {
+                    chip.end();
+                    return Err(f.into());
+                }
+            },
+            Some(Down::DebugFree) => {
+                chip.wire.reset(false);
+                let _ = link.say(Up::Written).await;
+                Ok(())
+            }
+            Some(Down::DebugWrite { at, value }) => match chip.write(at, value) {
+                Ok(()) => {
+                    let _ = link.say(Up::Written).await;
+                    Ok(())
+                }
+                Err(f) => Err(f.into()),
+            },
+            Some(Down::DebugRead { from, bytes }) => {
+                s.job.set(Job::Sending);
+                let done = memory(&mut chip, link, from, bytes).await;
+                s.job.set(Job::Idle);
+                done
+            }
+            Some(Down::DebugEnd) => break,
+            Some(other) => {
+                // Another job: this one ends first.
+                s.asked.set(Some(other));
+                break;
+            }
+            None => Ok(()),
+        };
+        if let Err(why) = done {
+            s.no.set(Some(why));
+        }
+        let now = Instant::now().as_micros();
+        if s.guard.get().alone(now) || s.leave.get() {
+            break;
+        }
+        // Without a voltage there is no chip any more.
+        if Guard::listen(s.vt.get()).is_err() {
+            chip.end();
+            return Err(Why::NoVoltage);
+        }
+        chores(link, told).await;
+        next = s.asked.take();
+        if next.is_none() {
+            Timer::after_micros(200).await;
+        }
+    }
+    chip.end();
+    Ok(())
+}
+
+async fn memory(
+    chip: &mut Swd<Wires<'_>>,
+    link: &mut Link<'_>,
+    from: u32,
+    bytes: u32,
+) -> Result<(), Why> {
+    probe::debug_read(from, bytes)?;
+    let (mut sent, mut crc) = (0, 0);
+    while sent < bytes {
+        let mut words = [0; DATA / 4];
+        let n = ((bytes - sent) as usize / 4).min(words.len());
+        chip.read(from + sent, &mut words[..n])?;
+        let mut part = [0; DATA];
+        for (b, w) in part.chunks_mut(4).zip(&words[..n]) {
+            b.copy_from_slice(&w.to_le_bytes());
+        }
+        let part = &part[..n * 4];
+        crc = crc32(crc, part);
+        let up = Up::Data {
+            from: sent,
+            bytes: part,
+        };
+        if link.say(up).await.is_err() {
+            return Ok(());
+        }
+        sent += part.len() as u32;
+    }
+    let _ = link.say(Up::Done { bytes, crc }).await;
     Ok(())
 }

@@ -13,6 +13,7 @@ pub mod compare;
 pub mod contact;
 pub mod curve;
 pub mod dashboard;
+mod debug;
 pub mod diagnostics;
 pub mod explain;
 pub mod files;
@@ -1196,8 +1197,14 @@ impl Shell {
             self.camera.stop();
         }
         // A dark screen does not end a long reading, the lock does.
-        if matches!(self.app.view, View::Logic | View::Flash) && !self.lock.asks() {
-            self.probe.poll(self.app.view == View::Flash);
+        let page = match self.app.view {
+            View::Logic => Some(crate::probe::Page::Logic),
+            View::Flash => Some(crate::probe::Page::Flash),
+            View::Debug => Some(crate::probe::Page::Debug),
+            _ => None,
+        };
+        if let Some(page) = page.filter(|_| !self.lock.asks()) {
+            self.probe.poll(page);
             let ms = if self.probe.busy { 50 } else { 100 };
             ctx.request_repaint_after(std::time::Duration::from_millis(ms));
         } else {
@@ -1357,6 +1364,7 @@ impl Shell {
             View::Camera => camera::show(ui, content, &self.camera),
             View::Logic => logic::show(ui, content, &self.probe),
             View::Flash => flash::show(ui, content, &self.probe),
+            View::Debug => debug::show(ui, content, &self.probe),
             View::Lights => {
                 use mv_deck::protocol::{field::lights::EFFECT, subsystem::LIGHTS};
                 let link = self.link_for(mv_deck::protocol::capability::LIGHTS);
@@ -1997,7 +2005,7 @@ impl Shell {
                     let w = self.prefs.settings.lights;
                     st("", FAINT, Some(lights::name(w).to_owned()))
                 }
-                View::Logic | View::Flash => {
+                View::Logic | View::Flash | View::Debug => {
                     let (word, color) = logic::word(&self.probe);
                     st(word, color, None)
                 }

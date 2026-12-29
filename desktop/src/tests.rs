@@ -1465,7 +1465,7 @@ fn bench_checklist_by_touch_and_pad_with_a_saved_report() {
     h.run_steps(2);
     let saved = h.state().bench.saved.clone().unwrap().unwrap();
     let text = std::fs::read_to_string(&saved).unwrap();
-    assert!(text.contains("1 pass · 1 fail · 0 skipped · 41 untested"));
+    assert!(text.contains("1 pass · 1 fail · 0 skipped · 42 untested"));
     assert!(text.contains("## B9 · Reboot · FAIL"));
     assert!(text.contains("MV-DECK ZERO doctor"));
     h.state_mut().live.stop();
@@ -3281,6 +3281,27 @@ fn every_control_in_every_state_has_an_explanation() {
             check(&mut h, View::Flash, &[probe(Bc::Read)]);
             wait_for(&mut h, 30_000, |s| s.probe.reading.is_some());
             check(&mut h, View::Flash, &[]);
+            use crate::probe::Order;
+            check(&mut h, View::Debug, &[]);
+            wait_for(&mut h, 5_000, |s| s.probe.vt() == 3_300);
+            check(
+                &mut h,
+                View::Debug,
+                &[probe(Bc::Debug(Order::Connect(false)))],
+            );
+            wait_for(&mut h, 9_000, |s| s.probe.debug.is_some());
+            check(&mut h, View::Debug, &[probe(Bc::Debug(Order::Halt))]);
+            let stands = |s: &Shell| {
+                s.probe
+                    .debug
+                    .as_ref()
+                    .is_some_and(|d| d.registers.is_some())
+            };
+            wait_for(&mut h, 9_000, stands);
+            check(&mut h, View::Debug, &[]);
+            check(&mut h, View::Debug, &[probe(Bc::Dump)]);
+            wait_for(&mut h, 9_000, |s| s.probe.dump.is_some());
+            check(&mut h, View::Debug, &[]);
             check(&mut h, View::Flash, &[probe(Bc::Example(false))]);
         }
         use crate::model::WifiCommand as Wc;
@@ -4402,6 +4423,55 @@ fn logic_captures_shows_and_saves_what_was_said() {
     assert!(h.state().probe.status.is_none() && h.state().probe.capture.is_some());
     h.state_mut().probe_command(Bc::Example(false));
     assert!(h.state().probe.capture.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn debug_names_stops_steps_and_saves_a_processors_program() {
+    let dir = temp_settings("debug");
+    let mut h = harness();
+    h.state_mut().prefs.settings.captures_dir = Some(dir.clone());
+    h.state_mut().app.apply(Action::Show(View::Debug));
+    h.run_steps(2);
+    h.get_by_label("Show an example").click();
+    wait_for(&mut h, 5_000, |s| s.probe.status.is_some());
+    let press = |h: &mut Harness<'_, Shell>, label: &str| {
+        h.run_steps(2);
+        h.get_by_label(label).click();
+        h.run_steps(2);
+    };
+    let pc = |s: &Shell| Some(s.probe.debug.as_ref()?.registers?[mv_deck::cortex::PC]);
+    press(&mut h, "Connect");
+    wait_for(&mut h, 9_000, |s| s.probe.debug.is_some());
+    h.run_steps(2);
+    on_screen(&h, "STM32F103 or a copy");
+    on_screen(&h, "RUNNING");
+    press(&mut h, "Halt");
+    wait_for(&mut h, 9_000, |s| pc(s) == Some(0x0800_0140));
+    press(&mut h, "One step");
+    wait_for(&mut h, 9_000, |s| pc(s) == Some(0x0800_0142));
+    press(&mut h, "Restart and halt");
+    wait_for(&mut h, 9_000, |s| pc(s) == Some(0x0800_0100));
+    h.run_steps(2);
+    on_screen(&h, "HALTED");
+    // The dial moves through the memory line by line.
+    let at = h.state().probe.at;
+    h.state_mut()
+        .probe_command(crate::model::ProbeCommand::Scroll(3));
+    assert_eq!(h.state().probe.at, at + 48);
+    press(&mut h, "Read the program");
+    wait_for(&mut h, 9_000, |s| s.probe.dump.is_some());
+    press(&mut h, "Save the program");
+    let file = std::fs::read_dir(&dir).unwrap().flatten().next().unwrap();
+    let name = file.file_name().into_string().unwrap();
+    assert!(name.starts_with("program-08000000-simulated-"), "{name}");
+    assert_eq!(file.metadata().unwrap().len(), 64 * 1024);
+    press(&mut h, "Go on running");
+    wait_for(&mut h, 9_000, |s| {
+        s.probe.debug.is_some() && pc(s).is_none()
+    });
+    press(&mut h, "Disconnect");
+    wait_for(&mut h, 9_000, |s| s.probe.debug.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

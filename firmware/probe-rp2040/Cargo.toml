@@ -1,9 +1,9 @@
 [package]
 name = "mv-deck-probe"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 publish = false
-description = "MV-DECK ZERO probe board firmware for the RP2040-Zero: logic capture and reading SPI flash chips"
+description = "MV-DECK ZERO probe board firmware for the RP2040-Zero: logic capture, SPI flash chips and SWD"
 
 [[bin]]
 name = "mv-deck-probe"
@@ -19,6 +19,7 @@ embassy-rp = { version = "0.10", features = ["rp2040", "time-driver", "critical-
 embassy-time = "0.5"
 embassy-usb = "0.6"
 embassy-futures = "0.1"
+cortex-m = "0.7"
 cortex-m-rt = "0.7"
 fixed = "1"
 panic-halt = "1"

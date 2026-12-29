@@ -22,6 +22,7 @@ pub mod onair;
 pub mod power;
 pub mod probe;
 pub mod radio;
+pub mod swd;
 pub mod tone;
 pub mod transmit;
 pub mod update;

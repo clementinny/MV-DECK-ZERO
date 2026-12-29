@@ -334,7 +334,7 @@ pub enum View {
     Modules,
     /// The controllers' programs. Opens from Modules.
     Update,
-    /// Guided bench checklist, B1 to B43.
+    /// Guided bench checklist, B1 to B44.
     Bench,
     /// Serial terminal with NMEA and Modbus decoders.
     Terminal,
@@ -376,6 +376,8 @@ pub enum View {
     Logic,
     /// The probe board: the memory of an SPI flash chip.
     Flash,
+    /// The probe board: a processor on its debug wires.
+    Debug,
     /// The running lights round the edge.
     Lights,
     /// The PIN and when it locks.
@@ -393,7 +395,7 @@ pub enum View {
 impl View {
     /// The Replay application's own tabs.
     pub const REPLAY_TABS: [Self; 3] = [Self::Dashboard, Self::Replay, Self::Compare];
-    pub const EVERY: [Self; 43] = [
+    pub const EVERY: [Self; 44] = [
         Self::Home,
         Self::Dashboard,
         Self::Replay,
@@ -430,6 +432,7 @@ impl View {
         Self::Camera,
         Self::Logic,
         Self::Flash,
+        Self::Debug,
         Self::Lights,
         Self::Lock,
         Self::Timeline,
@@ -477,6 +480,7 @@ impl View {
             Self::Camera => tr("Camera"),
             Self::Logic => tr("Logic"),
             Self::Flash => tr("Flash"),
+            Self::Debug => tr("Debug"),
             Self::Lights => tr("Lights"),
             Self::Lock => tr("Lock"),
             Self::Timeline => tr("Timeline"),
@@ -526,6 +530,7 @@ impl View {
             Self::Camera => "camera",
             Self::Logic => "logic",
             Self::Flash => "flash",
+            Self::Debug => "debug",
             Self::Lights => "lights",
             Self::Lock => "lock",
             Self::Timeline => "timeline",
@@ -550,7 +555,7 @@ impl View {
 
 /// Launcher entries, top to bottom. Compare opens from Replay; Settings has
 /// the gear in the top bar.
-pub const TILES: [View; 36] = [
+pub const TILES: [View; 37] = [
     View::Dashboard,
     View::Bench,
     View::Live,
@@ -569,6 +574,7 @@ pub const TILES: [View; 36] = [
     View::Terminal,
     View::Logic,
     View::Flash,
+    View::Debug,
     View::Can,
     View::Radio,
     View::LinkTest,
@@ -756,7 +762,7 @@ pub enum LightsCommand {
     Try(i32),
 }
 
-/// Requests from the pages of the probe board, Logic and Flash.
+/// Requests from the pages of the probe board: Logic, Flash and Debug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProbeCommand {
     Example(bool),
@@ -782,6 +788,15 @@ pub enum ProbeCommand {
     Identify,
     Read,
     SaveFlash,
+    Debug(crate::probe::Order),
+    /// The memory at this address.
+    Show(u32),
+    /// Lines of the memory, from the dial.
+    Scroll(i32),
+    /// Twice as much of the program, or half.
+    Resize(bool),
+    Dump,
+    SaveDump,
 }
 
 /// Requests from the camera's page.
@@ -1598,6 +1613,9 @@ impl App {
             Action::TogglePlay if self.view == View::Gps => return Effect::Gps(GpsCommand::Toggle),
             Action::Scrub(n) if self.view == View::Lights => {
                 return Effect::Lights(LightsCommand::Step(n));
+            }
+            Action::Scrub(n) if self.view == View::Debug => {
+                return Effect::Probe(ProbeCommand::Scroll(n));
             }
             Action::Scrub(n) if self.view == View::Logic => {
                 return Effect::Probe(ProbeCommand::Zoom(n));

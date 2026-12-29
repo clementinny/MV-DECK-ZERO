@@ -1,9 +1,10 @@
-//! The probe board behind the pages Logic and Flash.
+//! The probe board behind the pages Logic, Flash and Debug.
 //!
-//! A thread holds its port while one of the two pages is open, and does the
+//! A thread holds its port while one of these pages is open, and does the
 //! slow work. When the pages are left it takes the target supply away and
 //! closes the port; the board would do the same by itself after a second.
 use crate::i18n::t as tr;
+use mv_deck::cortex::{Session, State, Step, Target};
 use mv_deck::flash::{self, Chip, Compared, Found};
 use mv_deck::logic::{Capture, Decoded, Kind};
 use mv_deck::probe::{Client, Event, Level, Sim, Status, Trigger, Why, DEPTH, PID, RATES, VID};
@@ -16,6 +17,33 @@ use std::time::{Duration, Instant};
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// Seconds a slow capture may take.
 const LONGEST: u32 = 2;
+/// How often a running processor is asked whether it still runs.
+const ASK_EVERY: Duration = Duration::from_millis(500);
+/// Bytes of memory on the page.
+pub const SHOWN: u32 = 128;
+/// Where most chips have their data memory.
+pub const RAM: u32 = 0x2000_0000;
+
+/// Which page wants the board.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Logic,
+    Flash,
+    Debug,
+}
+
+/// What a debugger can be told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// With true, in reset, to stop it at its first instruction.
+    Connect(bool),
+    Halt,
+    Go,
+    Step,
+    Restart,
+    LetGo,
+}
 
 enum Ask {
     Supply(Level),
@@ -26,6 +54,19 @@ enum Ask {
     Read(u32),
     /// The example: the clip is on a chip, not on a circuit.
     Clip(bool),
+    Order(Order),
+    Show(u32),
+    /// A part of the memory, for a file.
+    Dump(u32, u32),
+}
+
+/// The chip on the debug wires, as last heard.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Debug {
+    pub target: Target,
+    pub state: State,
+    pub registers: Option<[u32; 17]>,
+    pub memory: Option<(u32, Vec<u8>)>,
 }
 
 /// Two readings of a chip, and what is in there.
@@ -49,6 +90,9 @@ enum Seen {
     },
     Event(Event),
     Reading(Reading),
+    Debug(Option<Debug>),
+    Dump(u32, Vec<u8>),
+    Note(Note),
 }
 
 /// What the thread does with the bytes of either board.
@@ -57,6 +101,13 @@ struct Desk {
     begun: Instant,
     first: Option<Vec<u8>>,
     size: u32,
+    session: Option<Session>,
+    /// Asked to connect this way, and no answer yet.
+    connecting: bool,
+    /// Waits for the session, and then runs.
+    dump: Option<(u32, u32)>,
+    dumping: Option<u32>,
+    looked: Instant,
     out: Sender<Seen>,
 }
 
@@ -69,6 +120,11 @@ impl Desk {
             begun: Instant::now(),
             first: None,
             size: 0,
+            session: None,
+            connecting: false,
+            dump: None,
+            dumping: None,
+            looked: Instant::now(),
             out,
         }
     }
@@ -80,6 +136,7 @@ impl Desk {
             Ask::Capture(rate, n, t) => c.capture(rate, n, t),
             Ask::Stop => {
                 self.first = None;
+                (self.dump, self.dumping) = (None, None);
                 c.stop();
             }
             Ask::Identify => c.identify(),
@@ -89,7 +146,114 @@ impl Desk {
                 c.read(n);
             }
             Ask::Clip(_) => {}
+            Ask::Order(Order::Connect(reset)) => {
+                self.connecting = reset;
+                c.attach(reset);
+            }
+            Ask::Order(Order::LetGo) => {
+                self.lose();
+                self.client.let_go();
+            }
+            Ask::Order(o) => {
+                if let Some(s) = &mut self.session {
+                    match o {
+                        Order::Halt => s.halt(),
+                        Order::Go => s.go(),
+                        Order::Step => s.one(),
+                        _ => s.restart(),
+                    }
+                }
+            }
+            Ask::Show(at) => {
+                if let Some(s) = &mut self.session {
+                    s.show(at, SHOWN);
+                }
+            }
+            Ask::Dump(from, bytes) => self.dump = Some((from, bytes)),
         }
+        self.go_on();
+    }
+
+    fn lose(&mut self) {
+        (self.session, self.dump, self.dumping) = (None, None, None);
+        let _ = self.out.send(Seen::Debug(None));
+    }
+
+    /// Ask the chip the next thing, one after the other.
+    fn go_on(&mut self) {
+        let Some(s) = &mut self.session else { return };
+        if self.dumping.is_some() {
+            return;
+        }
+        if !s.busy() {
+            if let Some((from, bytes)) = self.dump.take() {
+                self.dumping = Some(from);
+                self.client.read_memory(from, bytes);
+                return;
+            }
+            if s.state == State::Running && self.looked.elapsed() >= ASK_EVERY {
+                self.looked = Instant::now();
+                s.look();
+            }
+        }
+        match s.step() {
+            Some(Step::Read { from, bytes }) => self.client.read_memory(from, bytes),
+            Some(Step::Write { at, value }) => self.client.write_register(at, value),
+            Some(Step::Free) => self.client.end_reset(),
+            None => {}
+        }
+    }
+
+    /// What the board says while a chip is on the debug wires. Returns what
+    /// is left for the others.
+    fn debugged(&mut self, e: Event) -> Option<Event> {
+        if let Event::Target(port) = e {
+            self.session = Some(Session::new(port, self.connecting));
+            self.looked = Instant::now();
+            return None;
+        }
+        let Some(s) = &mut self.session else {
+            return Some(e);
+        };
+        match e {
+            Event::Written => s.written(),
+            Event::Memory(data) => match self.dumping.take() {
+                Some(from) => {
+                    let _ = self.out.send(Seen::Dump(from, data));
+                }
+                None => s.got(data),
+            },
+            Event::No(Why::Refused) => {
+                let at = match self.dumping.take() {
+                    Some(from) => Some(from),
+                    None => {
+                        s.failed();
+                        s.refused.take()
+                    }
+                };
+                if let Some(at) = at {
+                    let _ = self.out.send(Seen::Note(Note::Refused(at)));
+                }
+            }
+            Event::No(Why::Busy) => return Some(e),
+            Event::No(_) | Event::Broken => {
+                self.lose();
+                self.client.let_go();
+                return Some(e);
+            }
+            e => return Some(e),
+        }
+        if let Some(s) = &self.session {
+            if !s.busy() {
+                let _ = self.out.send(Seen::Debug(Some(Debug {
+                    target: s.target.clone(),
+                    state: s.state,
+                    registers: s.registers,
+                    memory: s.memory.clone(),
+                })));
+            }
+        }
+        None
     }
 
     fn outgoing(&mut self) -> Vec<u8> {
@@ -101,6 +265,7 @@ impl Desk {
     fn incoming(&mut self, bytes: &[u8]) -> bool {
         let mut good = true;
         for e in self.client.push(bytes) {
+            let Some(e) = self.debugged(e) else { continue };
             let seen = match e {
                 Event::Hello(v) => Seen::Board(Some(v)),
                 Event::Read(data) => match self.first.take() {
@@ -124,6 +289,7 @@ impl Desk {
             };
             good &= self.out.send(seen).is_ok();
         }
+        self.go_on();
         good && self.tell()
     }
 
@@ -131,7 +297,8 @@ impl Desk {
         let c = &self.client;
         let state = Seen::State {
             status: c.status,
-            busy: c.busy(),
+            // The small questions to a processor are no work worth a word.
+            busy: c.busy() && (self.session.is_none() || self.dumping.is_some()),
             progress: c.progress(),
             second: self.first.is_some(),
         };
@@ -160,6 +327,7 @@ fn serve(
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     desk.client.stop();
+                    desk.client.let_go();
                     desk.client.supply(Level::Off);
                     port.write_all(&desk.outgoing())?;
                     port.flush()?;
@@ -266,12 +434,22 @@ pub enum Note {
     Foreign,
     /// Nothing answered on the FLASH socket.
     Silent,
+    /// The processor does not allow it at this address.
+    Refused(u32),
     Trouble(String),
 }
 
 impl Note {
-    pub fn text(&self) -> &str {
-        match self {
+    pub fn text(&self) -> std::borrow::Cow<'_, str> {
+        if let Self::Refused(at) = self {
+            let at = format!("0x{at:08X}");
+            return crate::tf!(
+                "The chip refuses what is at {}. Its memory is protected, or there is nothing.",
+                at
+            )
+            .into();
+        }
+        let text = match self {
             Self::No(Why::HasVoltage) => tr("The circuit has a voltage of its own, so the board gives none."),
             Self::No(Why::NoVoltage) => tr("There is no voltage on VT. Connect the VT hook, or feed the chip."),
             Self::No(Why::TooHigh) => tr("The voltage is above 3.7 V. A flash chip would be damaged, so nothing was sent."),
@@ -282,8 +460,11 @@ impl Note {
             Self::Broken => tr("Data was lost on the way from the board. Try again, with another cable if it stays."),
             Self::Foreign => tr("The board's program does not fit this application. Install the program of the same version."),
             Self::Silent => tr("No chip answers. Look at the clip: the red wire belongs to the dot on the chip."),
+            Self::No(Why::NoTarget) => tr("No processor answers on the debug wires. D0 goes to SWCLK, D1 to SWDIO, and GND and VT to its own. If its program switches these pins off, connect in reset."),
+            Self::No(Why::Refused) | Self::Refused(_) => tr("The chip refuses that."),
             Self::Trouble(why) => why,
-        }
+        };
+        text.into()
     }
 }
 
@@ -297,7 +478,7 @@ pub struct Window {
 pub struct Probe {
     worker: Option<Worker>,
     pub example: bool,
-    clip: bool,
+    page: Page,
     /// The program's version, once the board has spoken.
     pub board: Option<[u8; 3]>,
     pub status: Option<Status>,
@@ -320,6 +501,14 @@ pub struct Probe {
     /// 3.3 V waits for a yes.
     pub ask_high: bool,
     pub reading: Option<Reading>,
+
+    pub debug: Option<Debug>,
+    /// The part of its memory on the page.
+    pub at: u32,
+    /// How much of the program to read, in KB, a power of two.
+    pub kilobytes: u32,
+    /// What was read of it, and from where.
+    pub dump: Option<(u32, Vec<u8>)>,
 }
 
 impl Default for Probe {
@@ -327,7 +516,7 @@ impl Default for Probe {
         Self {
             worker: None,
             example: false,
-            clip: false,
+            page: Page::Logic,
             board: None,
             status: None,
             busy: false,
@@ -343,6 +532,10 @@ impl Default for Probe {
             chip: None,
             ask_high: false,
             reading: None,
+            debug: None,
+            at: 0,
+            kilobytes: 64,
+            dump: None,
         }
     }
 }
@@ -354,8 +547,8 @@ impl Probe {
         }
     }
 
-    /// Called while one of the pages is open. `clip`: it is Flash.
-    pub fn poll(&mut self, clip: bool) {
+    /// Called while one of the pages is open.
+    pub fn poll(&mut self, page: Page) {
         if self.worker.is_none() {
             let (ask, asked) = channel();
             let (tell, seen) = channel();
@@ -372,13 +565,13 @@ impl Probe {
                 seen,
                 thread: Some(thread),
             });
-            self.clip = false;
+            self.page = Page::Logic;
         }
-        if self.clip != clip {
-            self.clip = clip;
+        if self.page != page {
+            self.page = page;
             // The two sockets carry the same lines: begin anew on each page.
             self.quiet();
-            self.ask(Ask::Clip(clip));
+            self.ask(Ask::Clip(page == Page::Flash));
         }
         let mut all = Vec::new();
         if let Some(w) = &self.worker {
@@ -411,6 +604,14 @@ impl Probe {
                 self.second = second;
             }
             Seen::Reading(r) => self.reading = Some(r),
+            Seen::Note(n) => self.note = Some(n),
+            Seen::Dump(from, data) => self.dump = Some((from, data)),
+            Seen::Debug(d) => {
+                if let (None, Some(d)) = (&self.debug, &d) {
+                    self.met(&d.target);
+                }
+                self.debug = d;
+            }
             Seen::Event(e) => match e {
                 Event::Captured(c) => self.show(c),
                 Event::FlashId(id) => {
@@ -421,7 +622,11 @@ impl Probe {
                 Event::No(why) => self.note = Some(Note::No(why)),
                 Event::Broken => self.note = Some(Note::Broken),
                 Event::Foreign(_) => self.note = Some(Note::Foreign),
-                Event::Hello(_) | Event::Read(_) => {}
+                Event::Hello(_)
+                | Event::Read(_)
+                | Event::Target(_)
+                | Event::Written
+                | Event::Memory(_) => {}
             },
         }
     }
@@ -432,10 +637,12 @@ impl Probe {
         self.status = None;
         (self.busy, self.progress, self.second) = (false, None, false);
         (self.ask_high, self.chip) = (false, None);
+        self.debug = None;
     }
 
     fn quiet(&mut self) {
         self.stop();
+        self.ask(Ask::Order(Order::LetGo));
         self.ask(Ask::Supply(Level::Off));
         (self.note, self.chip, self.ask_high) = (None, None, false);
     }
@@ -452,7 +659,7 @@ impl Probe {
     pub fn show_example(&mut self, on: bool) {
         self.close();
         self.example = on;
-        (self.capture, self.reading) = (None, None);
+        (self.capture, self.reading, self.dump) = (None, None, None);
         self.decoded.clear();
     }
 
@@ -559,6 +766,51 @@ impl Probe {
         };
     }
 
+    // --- Debug
+
+    /// A chip was found: show its program, and offer to read all of it.
+    fn met(&mut self, t: &Target) {
+        self.dump = None;
+        let kb = t.chip.and_then(|c| c.kilobytes).unwrap_or(64);
+        self.kilobytes = kb.next_power_of_two().clamp(1, 4_096);
+        self.show_at(self.program(t));
+    }
+
+    fn program(&self, t: &Target) -> u32 {
+        t.chip.map_or(0, |c| c.flash)
+    }
+
+    pub fn order(&mut self, o: Order) {
+        self.note = None;
+        self.ask(Ask::Order(o));
+        if matches!(o, Order::Step | Order::Halt | Order::Restart) {
+            // What is shown may have changed.
+            self.ask(Ask::Show(self.at));
+        }
+    }
+
+    pub fn show_at(&mut self, at: u32) {
+        self.note = None;
+        self.at = at & !15;
+        self.ask(Ask::Show(self.at));
+    }
+
+    /// Where the program begins, for the page.
+    pub fn program_at(&self) -> u32 {
+        self.debug.as_ref().map_or(0, |d| self.program(&d.target))
+    }
+
+    pub fn resize(&mut self, larger: bool) {
+        let kb = self.kilobytes;
+        self.kilobytes = if larger { kb * 2 } else { kb / 2 }.clamp(1, 4_096);
+    }
+
+    pub fn dump_program(&mut self) {
+        (self.note, self.dump) = (None, None);
+        self.ask(Ask::Dump(self.program_at(), self.kilobytes * 1_024));
+        self.busy = true;
+    }
+
     // --- Flash
 
     pub fn supply(&mut self, level: Level) {
@@ -587,11 +839,11 @@ impl Probe {
 mod tests {
     use super::*;
 
-    fn wait(p: &mut Probe, clip: bool, mut done: impl FnMut(&Probe) -> bool) {
+    fn wait(p: &mut Probe, page: Page, mut done: impl FnMut(&Probe) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !done(p) {
             assert!(Instant::now() < end, "{:?} {:?}", p.note, p.status);
-            p.poll(clip);
+            p.poll(page);
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -600,10 +852,10 @@ mod tests {
     fn the_invented_circuit_is_captured_and_understood() {
         let mut p = Probe::default();
         p.show_example(true);
-        wait(&mut p, false, |p| p.status.is_some());
+        wait(&mut p, Page::Logic, |p| p.status.is_some());
         assert_eq!(p.vt(), 3_300);
         p.start();
-        wait(&mut p, false, |p| p.capture.is_some());
+        wait(&mut p, Page::Logic, |p| p.capture.is_some());
         assert_eq!(p.decoded.len(), 3);
         let w = p.window;
         assert!(w.span < 3_000.0 && w.from < 400.0, "{w:?}");
@@ -624,18 +876,18 @@ mod tests {
     fn the_invented_chip_is_fed_read_twice_and_searched() {
         let mut p = Probe::default();
         p.show_example(true);
-        wait(&mut p, true, |p| p.status.is_some_and(|s| s.vt == 0));
+        wait(&mut p, Page::Flash, |p| p.status.is_some_and(|s| s.vt == 0));
         p.supply(Level::Low);
-        wait(&mut p, true, |p| p.vt() == 1_800);
+        wait(&mut p, Page::Flash, |p| p.vt() == 1_800);
         p.identify();
-        wait(&mut p, true, |p| p.note == Some(Note::Silent));
+        wait(&mut p, Page::Flash, |p| p.note == Some(Note::Silent));
         p.supply(Level::High);
-        wait(&mut p, true, |p| p.vt() == 3_300);
+        wait(&mut p, Page::Flash, |p| p.vt() == 3_300);
         p.identify();
-        wait(&mut p, true, |p| p.chip.is_some());
+        wait(&mut p, Page::Flash, |p| p.chip.is_some());
         p.read();
         let mut second = false;
-        wait(&mut p, true, |p| {
+        wait(&mut p, Page::Flash, |p| {
             second |= p.second;
             p.reading.is_some()
         });
@@ -644,8 +896,48 @@ mod tests {
         assert_eq!((r.compared, r.data.len()), (Compared::Same, 1 << 20));
         assert!(r.found.iter().any(|f| f.what == "SquashFS"));
         // Another page: the chip loses its supply.
-        wait(&mut p, false, |p| p.level() == Level::Off);
+        wait(&mut p, Page::Logic, |p| p.level() == Level::Off);
         assert!(p.chip.is_none());
+    }
+
+    #[test]
+    fn the_invented_processor_is_stopped_stepped_and_read() {
+        use mv_deck::cortex::PC;
+        const D: Page = Page::Debug;
+        let mut p = Probe::default();
+        p.show_example(true);
+        wait(&mut p, D, |p| p.status.is_some());
+        p.order(Order::Connect(false));
+        wait(&mut p, D, |p| {
+            p.debug.as_ref().is_some_and(|d| d.memory.is_some())
+        });
+        let d = p.debug.clone().unwrap();
+        assert_eq!(d.target.name(), "STM32F103 or a copy");
+        assert_eq!((d.state, p.kilobytes), (State::Running, 64));
+        assert_eq!(d.memory.unwrap().0, 0x0800_0000);
+        let pc = |p: &Probe| Some(p.debug.as_ref()?.registers?[PC]);
+        p.order(Order::Halt);
+        wait(&mut p, D, |p| pc(p) == Some(0x0800_0140));
+        p.order(Order::Step);
+        wait(&mut p, D, |p| pc(p) == Some(0x0800_0142));
+        p.show_at(0x4000_0000 - 64);
+        wait(&mut p, D, |p| matches!(p.note, Some(Note::Refused(_))));
+        assert!(p.debug.is_some(), "one refusal does not end it");
+        p.dump_program();
+        wait(&mut p, D, |p| p.dump.is_some());
+        let (from, data) = p.dump.clone().unwrap();
+        assert_eq!((from, data.len()), (0x0800_0000, 64 * 1024));
+        p.order(Order::Go);
+        wait(&mut p, D, |p| {
+            p.debug.as_ref().is_some_and(|d| d.state == State::Running)
+        });
+        p.order(Order::LetGo);
+        wait(&mut p, D, |p| p.debug.is_none());
+        // In reset it stops before its first instruction.
+        p.order(Order::Connect(true));
+        wait(&mut p, D, |p| pc(p) == Some(0x0800_0100));
+        // The flash chip's page has no processor.
+        wait(&mut p, Page::Flash, |p| p.debug.is_none());
     }
 
     /// A serial port with the simulated board behind it, pulled out at will.
