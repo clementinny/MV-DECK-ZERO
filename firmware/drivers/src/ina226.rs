@@ -30,6 +30,12 @@ pub const SUPPLY_OUTPUT_ADDRESS: u8 = 0x41;
 /// Marking R010 on the module bought for the DC supply output.
 pub const SUPPLY_OUTPUT_SHUNT_MILLIOHM: u32 = 10;
 
+/// The true voltage at the DC output. R28, 2.2 kΩ, lies before the meter's
+/// input of 830 kΩ, so the meter sees 0.26 % less.
+pub fn supply_output_uv(bus_uv: i32) -> i32 {
+    (i64::from(bus_uv) * 8_322 / 8_300) as i32
+}
+
 pub struct Ina226 {
     pub address: u8,
 }
@@ -133,6 +139,13 @@ mod tests {
         assert_eq!(ina.alert_above(&mut bus, 5_500_000), Ok(false));
         bus.absent.push(0x41);
         assert!(ina.alert_above(&mut bus, 5_500_000).is_err());
+    }
+
+    #[test]
+    fn the_resistor_before_the_output_meter_is_made_up_for() {
+        assert_eq!(supply_output_uv(0), 0);
+        let seen = (12_000_000.0 * 830.0 / 832.2) as i32;
+        assert!((supply_output_uv(seen) - 12_000_000).abs() < 100);
     }
 
     #[test]

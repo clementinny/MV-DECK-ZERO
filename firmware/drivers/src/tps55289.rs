@@ -10,6 +10,7 @@
 //! | 0x01 | REF MSB    | bits 2..0 |
 //! | 0x02 | IOUT_LIMIT | bit 7 enable, bits 6..0: V(ISP−ISN) limit = code × 0.5 mV |
 //! | 0x04 | VOUT_FS    | bit 7 FB = 0 internal; bits 1..0 INTFB = 3, ratio 0.0564 |
+//! | 0x05 | CDC        | bits 7..5 faults shown at the INT pin; bits 2..0 the rise against the load, 0.1 V a step at 50 mV |
 //! | 0x06 | MODE       | bit 7 OE, bit 5 HICCUP, bit 4 DISCHG |
 //! | 0x07 | STATUS     | bit 7 SCP, bit 6 OCP, bit 5 OVP |
 //!
@@ -24,6 +25,7 @@ pub const SHUNT_MILLIOHM: u32 = 50;
 pub const REF_LSB: u8 = 0x00;
 pub const IOUT_LIMIT: u8 = 0x02;
 pub const VOUT_FS: u8 = 0x04;
+pub const CDC: u8 = 0x05;
 pub const MODE: u8 = 0x06;
 pub const STATUS: u8 = 0x07;
 
@@ -33,6 +35,10 @@ const MODE_DISCHG: u8 = 1 << 4;
 const CURRENT_LIMIT_EN: u8 = 1 << 7;
 /// Internal feedback, ratio 0.0564.
 const VOUT_FS_INTERNAL_0564: u8 = 0x03;
+/// All faults at the pin, as after a reset, and 0.1 V more at 1 A. That is
+/// what the shunts, both transistors and the fuse of MVZ-PSU take, about
+/// 90 mΩ between the converter and its socket.
+const CDC_RISE_100_MV: u8 = 0xE1;
 
 /// REF code for an output voltage in µV, with the 0.0564 divider.
 /// VOUT = VREF / 0.0564 and VREF = (90 000 + 1129 × code) / 2 µV, so
@@ -106,7 +112,8 @@ impl Tps55289 {
     /// Output off first, then the fixed configuration. Call at boot.
     pub fn init<B: I2c>(&self, bus: &mut B) -> Result<(), B::Error> {
         self.write(bus, MODE, MODE_HICCUP | MODE_DISCHG)?;
-        self.write(bus, VOUT_FS, VOUT_FS_INTERNAL_0564)
+        self.write(bus, VOUT_FS, VOUT_FS_INTERNAL_0564)?;
+        self.write(bus, CDC, CDC_RISE_100_MV)
     }
 
     /// Program voltage and current limit, then the output enable. When
@@ -195,6 +202,16 @@ mod tests {
         assert_eq!(d.output_enabled(&mut bus), Some(true));
         bus.absent.push(0x75);
         assert_eq!(d.output_enabled(&mut bus), None);
+    }
+
+    #[test]
+    fn it_starts_off_and_makes_up_for_the_way_to_the_socket() {
+        let mut bus = Bus::default();
+        Tps55289::default().init(&mut bus).unwrap();
+        assert_eq!(
+            bus.writes,
+            [(MODE, 0x30), (VOUT_FS, 0x03), (CDC, 0xE1)].map(|(r, v)| (0x75, vec![r, v]))
+        );
     }
 
     #[test]
