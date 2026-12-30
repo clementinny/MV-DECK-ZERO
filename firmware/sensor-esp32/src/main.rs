@@ -321,7 +321,7 @@ fn apply_supply(
         .apply(
             bus,
             supply.output && supply.unlocked,
-            supply.voltage_uv as u32,
+            supply.target_uv() as u32,
             supply.current_ua as u32,
         )
         .is_ok();
@@ -334,7 +334,7 @@ fn apply_supply(
         let _ = converter.apply(
             bus,
             false,
-            supply.voltage_uv as u32,
+            supply.target_uv() as u32,
             supply.current_ua as u32,
         );
     }
@@ -1329,7 +1329,10 @@ fn main() -> ! {
         meter_step(&mut dmm, &mut bus, &mut link);
         if output_meter_ok && now >= next_output_sample {
             next_output_sample = now + SAMPLE_US;
-            let r = read_ina226(&mut bus, &OUTPUT_METER);
+            let mut r = read_ina226(&mut bus, &OUTPUT_METER);
+            if let Some(r) = &mut r {
+                r.bus_uv = ina226::supply_output_uv(r.bus_uv);
+            }
             if r.is_none() {
                 output_meter_ok = false;
                 alert.unknown();
@@ -1339,6 +1342,8 @@ fn main() -> ! {
                 link.log(level::ERROR, "DC output off: above its setting");
                 apply_supply(&mut bus, &converter, &mut supply, &mut link);
                 send_fields(&mut link, subsystem::DC_SUPPLY, &supply.fields());
+            } else if r.is_some_and(|r| supply.trim(r.bus_uv, now)) {
+                apply_supply(&mut bus, &converter, &mut supply, &mut link);
             }
             let amps = r.and_then(|r| r.current_ua(ina226::SUPPLY_OUTPUT_SHUNT_MILLIOHM));
             supply.output_power(r.map_or(0, |r| r.bus_uv), amps.unwrap_or(0));

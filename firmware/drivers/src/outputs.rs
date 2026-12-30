@@ -20,6 +20,9 @@
 //!   more is refused, and when the battery gives more than its limit twice
 //!   in a row the output goes off and `INPUT_LOW` is latched, before the
 //!   deck's main switch cuts everything;
+//! - the converter is 60 mV off at worst when set low, so its setting is
+//!   corrected slowly by the output's own meter, by [`TRIM_MAX_UV`] at most,
+//!   and never while it limits the current;
 //! - if switching off cannot be confirmed by reading the converter back,
 //!   `FAULT` is latched and reported.
 use mv_deck_protocol::field::{dc, generator as g, protection, waveform};
@@ -32,6 +35,13 @@ pub const LINK_TIMEOUT_US: u64 = 1_000_000;
 /// After switching on or changing the voltage, the output may take this long
 /// to settle before it is compared with the setting.
 pub const SETTLE_US: u64 = 2_000_000;
+
+/// Most that the correction adds to a setting or takes from it. It stays below
+/// what [`voltage_ceiling_uv`] allows, so a meter that shows too little cannot
+/// carry the output past its own limits.
+pub const TRIM_MAX_UV: i32 = 200_000;
+/// The converter's steps are 10 mV. Less than this is left alone.
+const TRIM_FROM_UV: i32 = 7_500;
 
 /// Highest output accepted for a setting: 5 % or 0.3 V above it, whichever is
 /// more. A proposal, to be tightened once the converter has been measured.
@@ -118,6 +128,8 @@ pub struct DcSupply {
     settled_at_us: u64,
     /// Readings in a row above the ceiling.
     high: u8,
+    /// Correction of the converter's setting, µV.
+    trim_uv: i32,
     /// Measured at the output, µW.
     output_uw: i64,
     /// What the battery can carry, mW, −1 not known.
@@ -140,6 +152,7 @@ impl DcSupply {
             last_host_us: 0,
             settled_at_us: 0,
             high: 0,
+            trim_uv: 0,
             output_uw: 0,
             power_max_mw: -1,
             heavy: 0,
@@ -216,6 +229,9 @@ impl DcSupply {
                     return status::UNSAFE
                 }
                 1 => {
+                    if !self.output {
+                        self.trim_uv = 0;
+                    }
                     self.output = true;
                     self.last_host_us = now_us;
                     self.settled_at_us = now_us + SETTLE_US;
@@ -226,6 +242,9 @@ impl DcSupply {
             dc::VOLTAGE_SET if in_range(value, VOLTAGE_MIN_UV, VOLTAGE_MAX_UV, VOLTAGE_STEP_UV) => {
                 if !self.carried(value, self.current_ua) {
                     return status::UNSAFE;
+                }
+                if self.voltage_uv != value {
+                    self.trim_uv = 0;
                 }
                 self.voltage_uv = value;
                 self.settled_at_us = now_us + SETTLE_US;
@@ -288,6 +307,34 @@ impl DcSupply {
         self.output = false;
         self.protection |= protection::OVER_VOLTAGE;
         true
+    }
+
+    /// What the converter is told, so that the output is at its setting.
+    pub fn target_uv(&self) -> i32 {
+        self.voltage_uv + self.trim_uv
+    }
+
+    /// Correct the converter by a reading of the output. True when it has to
+    /// be written again. While the current is limited the voltage is low
+    /// because of the load, and nothing is corrected.
+    pub fn trim(&mut self, output_uv: i32, now_us: u64) -> bool {
+        let steady = self.output
+            && self.protection == 0
+            && !self.constant_current
+            && now_us >= self.settled_at_us;
+        let off = self.voltage_uv - output_uv;
+        if !steady || off.abs() < TRIM_FROM_UV {
+            return false;
+        }
+        let before = self.trim_uv;
+        // Half of it each time: the reading may be a little old.
+        let step = if off.abs() < 2 * TRIM_FROM_UV {
+            off
+        } else {
+            off / 2
+        };
+        self.trim_uv = (before + step).clamp(-TRIM_MAX_UV, TRIM_MAX_UV);
+        self.trim_uv != before
     }
 
     /// Say whether the guard works. True when losing it just switched the
@@ -573,6 +620,53 @@ mod tests {
         // A latch the reset did not release comes straight back.
         s.cutoff_status(true, false);
         assert_eq!(s.protection, protection::SAFETY_CUTOFF);
+    }
+
+    #[test]
+    fn the_output_is_brought_to_its_setting_slowly_and_within_bounds() {
+        let on = |uv: i32| {
+            let mut s = unlocked();
+            s.guard(true);
+            s.set(dc::VOLTAGE_SET, uv, 0);
+            assert_eq!(s.set(dc::OUTPUT, 1, 0), status::OK);
+            s
+        };
+        let t = SETTLE_US;
+        // The worst converter by its data sheet: 60 mV low at 1 V.
+        let mut s = on(1_000_000);
+        assert!(!s.trim(940_000, t - 1), "not settled yet");
+        for _ in 0..12 {
+            let real = s.target_uv() / 10_000 * 10_000 - 60_000;
+            s.trim(real, t);
+        }
+        let real = s.target_uv() / 10_000 * 10_000 - 60_000;
+        assert!((real - 1_000_000).abs() <= 10_000, "{real}");
+        assert_eq!(s.voltage_uv, 1_000_000, "the setting itself stays");
+        // Another setting begins anew; the same one again changes nothing.
+        let kept = s.target_uv();
+        s.set(dc::OUTPUT, 1, t);
+        assert_eq!(s.target_uv(), kept);
+        s.set(dc::VOLTAGE_SET, 2_000_000, t);
+        assert_eq!(s.target_uv(), 2_000_000);
+        // A meter that shows nothing cannot carry it past its own ceiling.
+        let mut s = on(12_000_000);
+        for _ in 0..100 {
+            s.trim(0, t);
+        }
+        assert_eq!(s.target_uv(), 12_000_000 + TRIM_MAX_UV);
+        for uv in [1_000_000, 5_000_000, 12_000_000] {
+            assert!(uv + TRIM_MAX_UV < voltage_ceiling_uv(uv));
+        }
+        // Neither while limiting, nor off, nor after a fault.
+        let mut s = on(5_000_000);
+        s.converter_status(false, false, true);
+        assert!(!s.trim(3_000_000, t));
+        s.converter_status(false, false, false);
+        assert!(s.trim(4_900_000, t));
+        s.set(dc::OUTPUT, 0, t);
+        assert!(!s.trim(4_900_000, t));
+        s.set(dc::OUTPUT, 1, t);
+        assert_eq!(s.target_uv(), 5_000_000, "switched on again it begins anew");
     }
 
     #[test]
