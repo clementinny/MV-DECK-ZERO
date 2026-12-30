@@ -434,23 +434,24 @@ mod tests {
         s.set(dc::CURRENT_SET, 1_000_000, 0);
         assert_eq!(s.set(dc::OUTPUT, 1, 0), status::OK);
         s.set(dc::OUTPUT, 0, 0);
-        // At 7.4 V about 5.6 W fit beside normal use.
+        // At 7.4 V about 4.9 W fit beside normal use.
         assert!(!s.battery(Some((7_400_000, 1_300_000))));
         let max = s.fields()[11].1;
-        assert!((5_000..6_000).contains(&max), "{max}");
+        assert!((4_500..5_500).contains(&max), "{max}");
         assert_eq!(s.set(dc::OUTPUT, 1, 0), status::UNSAFE);
         assert!(!s.output);
         s.set(dc::VOLTAGE_SET, 5_000_000, 0);
+        s.set(dc::CURRENT_SET, 900_000, 0);
         assert_eq!(s.set(dc::OUTPUT, 1, 0), status::OK);
         // Neither setting can go beyond it now, but both can go down.
         assert_eq!(s.set(dc::VOLTAGE_SET, 9_000_000, 0), status::UNSAFE);
         assert_eq!(s.voltage_uv, 5_000_000);
-        assert_eq!(s.set(dc::CURRENT_SET, 900_000, 0), status::OK);
+        assert_eq!(s.set(dc::CURRENT_SET, 800_000, 0), status::OK);
         assert_eq!(s.set(dc::VOLTAGE_SET, 5_500_000, 0), status::OK);
         // The deck itself needs more: less is still accepted.
-        s.output_power(5_500_000, 900_000);
-        assert!(!s.battery(Some((7_000_000, 2_200_000))));
-        assert_eq!(s.set(dc::CURRENT_SET, 890_000, 0), status::OK);
+        s.output_power(5_500_000, 800_000);
+        assert!(!s.battery(Some((7_000_000, 2_100_000))));
+        assert_eq!(s.set(dc::CURRENT_SET, 790_000, 0), status::OK);
         // One heavy reading is a peak, two are too much.
         assert!(!s.battery(Some((6_900_000, 2_400_000))));
         assert!(!s.battery(Some((7_000_000, 2_100_000))));
