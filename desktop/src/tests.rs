@@ -4068,8 +4068,8 @@ fn the_battery_limits_the_supply_and_says_so() {
     start_simulator_here(&mut h);
     let get = |s: &Shell, f| s.live.devices.value(DC_SUPPLY, f);
     let max = get(h.state(), dc::POWER_MAX).unwrap();
-    assert!((5_000..6_500).contains(&max), "{max}");
-    assert!(h.query_by_label_contains("Battery: up to 5.").is_some());
+    assert!((4_500..5_500).contains(&max), "{max}");
+    assert!(h.query_by_label_contains("Battery: up to 4.").is_some());
     let set = |h: &mut Harness<'_, Shell>, f, v| h.state_mut().live.set(DC_SUPPLY, f, v, "test");
     set(&mut h, dc::VOLTAGE_SET, 9_000_000).unwrap();
     set(&mut h, dc::CURRENT_SET, 1_000_000).unwrap();
@@ -4083,10 +4083,11 @@ fn the_battery_limits_the_supply_and_says_so() {
         .unwrap_err()
         .to_string()
         .contains(why));
-    // 5 V fits. On, it cannot be raised beyond the limit.
+    // 5 V at 0.9 A fits. On, it cannot be raised beyond the limit.
     set(&mut h, dc::VOLTAGE_SET, 5_000_000).unwrap();
+    set(&mut h, dc::CURRENT_SET, 900_000).unwrap();
     wait_for(&mut h, 3_000, |s| {
-        get(s, dc::VOLTAGE_SET) == Some(5_000_000)
+        get(s, dc::VOLTAGE_SET) == Some(5_000_000) && get(s, dc::CURRENT_SET) == Some(900_000)
     });
     set(&mut h, dc::OUTPUT, 1).unwrap();
     wait_for(&mut h, 3_000, |s| get(s, dc::OUTPUT) == Some(1));
@@ -4098,7 +4099,7 @@ fn the_battery_limits_the_supply_and_says_so() {
     h.run_steps(2);
     assert_eq!(h.state().app.view, View::Battery);
     on_screen(&h, "ON BATTERY");
-    on_screen(&h, "Processor: full speed");
+    on_screen(&h, "Processor: slowed");
     assert!(h
         .query_by_label_contains("DC supply gives up to: ")
         .is_some());

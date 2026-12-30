@@ -127,7 +127,7 @@ So no electrical limit and no control feature is assumed on the host. The number
 | | 0x04 MODE | 0 off, 1 constant voltage, 2 constant current (status) | |
 | | 0x05 PROTECTION | bit 0 over-voltage, 1 over-current, 2 over-temperature, 3 input low, 4 fault (including an off that could not be confirmed), 5 link lost (P-06), 6 safety cut-off: the independent hardware has disconnected the output (HW-12). Writing 0 clears latched protection, if writable; it is refused as unsafe while the cut-off's cause lasts. | |
 | | 0x10–0x15 | VOLTAGE_MIN, VOLTAGE_MAX, VOLTAGE_STEP, CURRENT_MIN, CURRENT_MAX, CURRENT_STEP (limits, read-only) | µV, µA |
-| | 0x16 | POWER_MAX: what the battery can carry for the output now, −1 not known (read-only). Switching on, or raising a setting while on, is refused as `UNSAFE` when voltage × current limit is more. When the battery gives more than 2.23 A twice in a row, the output goes off with INPUT_LOW | mW |
+| | 0x16 | POWER_MAX: what the battery can carry for the output now, −1 not known (read-only). Switching on, or raising a setting while on, is refused as `UNSAFE` when voltage × current limit is more. When the battery gives more than 2.14 A twice in a row, the output goes off with INPUT_LOW | mW |
 | 2 generator | 0x01 OUTPUT | 0 off, 1 on | |
 | | 0x02 FREQUENCY | output frequency | 0.01 Hz |
 | | 0x03 WAVEFORM | 0 sine, 1 triangle, 2 square | |

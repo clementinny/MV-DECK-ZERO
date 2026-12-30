@@ -43,9 +43,10 @@ pub mod charger {
     pub const BAD_SOURCE: i32 = 1 << 9;
 }
 
-/// The main switch may begin to limit at this current, and the whole deck
-/// goes dark with it. It belongs to R24 = 7.5 kOhm.
-pub const LIMIT_UA: i32 = 2_230_000;
+/// The main switch may begin to limit at 2.19 A, and the whole deck goes dark
+/// with it: 18 / R24 with 7.5 kOhm, less 8 % for the chip and 1 % for the
+/// resistor. The meter may read 2 % too little, so the output goes off here.
+pub const LIMIT_UA: i32 = 2_140_000;
 /// Reserved for the rest of the deck, µW: normal use.
 pub const REST_UW: i64 = 10_200_000;
 /// Of the power taken from the battery this part leaves the DC supply, %.
@@ -84,11 +85,11 @@ mod tests {
     fn it_agrees_with_the_table_of_the_power_budget() {
         // docs/hardware/power.md: the DC supply beside normal use.
         for (mv, tenths) in [
-            (8_400, 77),
-            (7_800, 65),
-            (7_400, 58),
-            (7_000, 50),
-            (6_600, 42),
+            (8_400, 70),
+            (7_800, 59),
+            (7_400, 52),
+            (7_000, 44),
+            (6_600, 37),
         ] {
             let got = for_output_mw((mv * 1_000, 0), 0) / 100;
             assert!((tenths - got).abs() <= 3, "{mv} mV: {got} for {tenths}");
