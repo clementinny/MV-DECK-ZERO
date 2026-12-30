@@ -153,8 +153,8 @@ impl Guard {
 
 /// Below this the processor at full speed could overload the main switch,
 /// see docs/hardware/power.md. Above the second value it is fast again.
-pub const SLOW_UV: i32 = 7_500_000;
-pub const FAST_UV: i32 = 7_700_000;
+pub const SLOW_UV: i32 = 7_700_000;
+pub const FAST_UV: i32 = 7_900_000;
 /// A dip shorter than this changes nothing.
 const SLOW_FOR_US: u64 = 1_000_000;
 const FAST_FOR_US: u64 = 60_000_000;
@@ -354,18 +354,18 @@ mod tests {
             }
             last
         };
-        assert!(!run(&mut p, 100, Some(7_600_000)));
-        assert!(!run(&mut p, 1, Some(7_400_000)), "a dip");
-        assert!(!run(&mut p, 5, Some(7_550_000)));
-        assert!(run(&mut p, 3, Some(7_400_000)));
+        assert!(!run(&mut p, 100, Some(7_800_000)));
+        assert!(!run(&mut p, 1, Some(7_600_000)), "a dip");
+        assert!(!run(&mut p, 5, Some(7_750_000)));
+        assert!(run(&mut p, 3, Some(7_600_000)));
         // Slower, the voltage rises a little: that must not let it go.
-        assert!(run(&mut p, 600, Some(7_650_000)));
+        assert!(run(&mut p, 600, Some(7_850_000)));
         assert!(run(&mut p, 600, None), "no reading changes nothing");
-        assert!(run(&mut p, 30, Some(7_900_000)));
-        assert!(!run(&mut p, 62, Some(7_900_000)));
+        assert!(run(&mut p, 30, Some(8_100_000)));
+        assert!(!run(&mut p, 62, Some(8_100_000)));
         assert!(!run(&mut p, 60, None));
         // Started with a low battery it is slow at once.
-        assert!(Pace::default().update(0, Some(7_400_000)));
+        assert!(Pace::default().update(0, Some(7_600_000)));
     }
 
     #[test]

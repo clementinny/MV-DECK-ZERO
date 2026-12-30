@@ -278,8 +278,8 @@ pub const CHECKS: [Check; 44] = [
     Check {
         id: "B32",
         title: "Limits for the battery",
-        steps: "On the deck with MVZ-PWR and a charged pack, after B14 and the battery test. Open Battery and compare voltage and current with a meter. Note the current at rest and with all processor cores busy (stress-ng --cpu 8), above 7.7 V and again below 7.5 V. Discharge to 7.4 V and keep the cores busy for 5 min. Then set the DC supply to 5 V and 1 A on a load of 5 ohm, and raise it to 9 V. Last, load the deck until the battery gives more than 2.3 A with the output on.",
-        pass: "Voltage and current agree with the meter within 2 %. Below 7.5 V the processor's top speed falls within 5 s and the current stays below 2.23 A; above 7.7 V it is back within 2 min. 9 V at 1 A is refused with the reason. With more than 2.23 A the DC output goes off by itself within 2 s and the deck stays on. The estimated time covers the time that a discharge really takes.",
+        steps: "On the deck with MVZ-PWR and a charged pack, after B14 and the battery test. Open Battery and compare voltage and current with a meter. Note the current at rest and with all processor cores busy (stress-ng --cpu 8), above 7.9 V and again below 7.7 V. Discharge to 7.4 V and keep the cores busy for 5 min. Then set the DC supply to 5 V and 1 A on a load of 5 ohm, and raise it to 9 V. Last, load the deck until the battery gives more than 2.15 A with the output on.",
+        pass: "Voltage and current agree with the meter within 2 %. Below 7.7 V the processor's top speed falls within 5 s and the current stays below 2.14 A; above 7.9 V it is back within 2 min. 9 V at 1 A is refused with the reason. With more than 2.14 A the DC output goes off by itself within 2 s and the deck stays on. The estimated time covers the time that a discharge really takes.",
         evidence: Evidence::Sensor,
     },
     Check {

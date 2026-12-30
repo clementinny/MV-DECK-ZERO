@@ -1673,7 +1673,7 @@ mod tests {
         }
         assert!(!d.field(subsystem::DC_SUPPLY, dc::MODE).unwrap().writable);
         assert_eq!(d.requests.accepted, 17, "every GET_STATE answered");
-        // Set 5 V and 1 A, switch on, and watch the output follow.
+        // Set 5 V and 0.9 A, switch on, and watch the output follow.
         r.devices
             .set(
                 r.now,
@@ -1688,8 +1688,8 @@ mod tests {
                 r.now,
                 subsystem::DC_SUPPLY,
                 dc::CURRENT_SET,
-                1_000_000,
-                "1 A",
+                900_000,
+                "0.9 A",
             )
             .unwrap();
         r.devices
@@ -1721,7 +1721,7 @@ mod tests {
         r.run(600_000);
         for (f, v) in [
             (dc::VOLTAGE_SET, 5_000_000),
-            (dc::CURRENT_SET, 1_000_000),
+            (dc::CURRENT_SET, 900_000),
             (dc::OUTPUT, 1),
         ] {
             r.devices
@@ -1732,7 +1732,7 @@ mod tests {
         // periodic status.
         r.run(200_000);
         assert_eq!(r.devices.value(subsystem::DC_SUPPLY, dc::MODE), Some(1));
-        // The load steps to 4 Ω at 8 s: constant current at the 1 A limit.
+        // The load steps to 4 Ω at 8 s: constant current at the 0.9 A limit.
         r.run(8_000_000 - r.now + 200_000);
         assert_eq!(r.devices.value(subsystem::DC_SUPPLY, dc::MODE), Some(2));
     }

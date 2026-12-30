@@ -250,7 +250,7 @@ pub fn show(
     say(
         ui,
         &mut y,
-        tr("Above 2.2 A from the battery the main switch may cut the whole deck off. So the DC supply gives less when the deck needs more, and below 7.5 V the processor is slowed."),
+        tr("Above 2.1 A from the battery the main switch may cut the whole deck off. So the DC supply gives less when the deck needs more, and below 7.7 V the processor is slowed."),
         13.0,
         MUTED,
     );
