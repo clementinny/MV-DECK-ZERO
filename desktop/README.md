@@ -247,10 +247,11 @@ All of this is in `job.txt`, plain text that can be edited by hand. It is read a
 
 ![Camera: an invented circuit board, not a real camera](screenshots/camera-1024x600.png)
 
-**Hidden devices** looks for what somebody may have hidden in a room that you rent, in three ways. **Finding nothing is no proof.**
+**Hidden devices** looks for what somebody may have hidden in a room that you rent, in four ways. **Finding nothing is no proof.**
 
 - **Lenses:** the lamp beside the deck's camera is lit in every second picture. What only reflects the room looks the same in both. A lens sends the light back to the lamp, so a small point comes and goes with it, even when its camera is off. That needs a dark room and works only from nearly straight ahead. Another USB camera has no lamp, and the page says so.
 - **Transmitters:** the RTL-SDR goes through nine bands with its gain held still, first at another place, then in the room. A channel that is 12 dB stronger is listed. Touch it to follow its strength while you walk. Phone modules send seldom, so several passes are needed, and the receiver ends at 1.76 GHz: 4G and 5G above that, Wi-Fi and anything that only records are not heard.
+- **Objects:** an experiment for recorders that keep everything on a card and send nothing. With a loop of coaxial cable on the RTL-SDR the deck listens a few centimetres from one thing after another, from 24 to 80 MHz, for the clocks of electronics running inside. It names a clock of the kind that sound converters use. Published work has found recorders this way at 0.2 m, with laboratory equipment and more elaborate methods. **This deck has not heard one yet**; check B46 decides whether the tab stays.
 - **Trackers:** AirTags and tags of Google's network, Samsung, Tile and Chipolo, by the marks that phones use to warn of them.
 
 It sends nothing, joins no network, and keeps nothing after the page is left behind. Leaving it gives the receiver back as it was.
@@ -258,6 +259,8 @@ It sends nothing, joins no network, and keeps nothing after the page is left beh
 ![Hidden devices: a lens found in an invented dark room](screenshots/hidden-1024x600.png)
 
 ![Hidden devices: two invented transmitters that are new in the room](screenshots/hidden-transmitters-1024x600.png)
+
+![Hidden devices: the experiment with a loop beside an object, with an invented recorder in it](screenshots/hidden-objects-1024x600.png)
 
 **Logic**, **Flash** and **Debug** use the probe board behind the sockets PROBE and FLASH. Without it, *Show an example* works with an invented circuit and chip. The board is held only while one of these pages is open; leaving them takes the target supply away and lets a halted processor run on.
 

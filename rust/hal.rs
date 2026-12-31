@@ -1253,6 +1253,11 @@ pub trait SpectrumSource: Send {
     fn fix_gain(&mut self, _fixed: bool) -> Result<(), String> {
         Err("this source has no gain to fix".into())
     }
+    /// For something weak and near: all the gain there is and finer lines,
+    /// or back to automatic gain and the usual sweep.
+    fn listen_closely(&mut self, _on: bool) -> Result<(), String> {
+        Err("this source cannot listen closely".into())
+    }
     /// A problem the source ran into since it started, if any.
     fn error(&self) -> Option<String> {
         None

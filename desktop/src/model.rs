@@ -334,7 +334,7 @@ pub enum View {
     Modules,
     /// The controllers' programs. Opens from Modules.
     Update,
-    /// Guided bench checklist, B1 to B45.
+    /// Guided bench checklist, B1 to B46.
     Bench,
     /// Serial terminal with NMEA and Modbus decoders.
     Terminal,
