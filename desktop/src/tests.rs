@@ -1465,7 +1465,7 @@ fn bench_checklist_by_touch_and_pad_with_a_saved_report() {
     h.run_steps(2);
     let saved = h.state().bench.saved.clone().unwrap().unwrap();
     let text = std::fs::read_to_string(&saved).unwrap();
-    assert!(text.contains("1 pass · 1 fail · 0 skipped · 42 untested"));
+    assert!(text.contains("1 pass · 1 fail · 0 skipped · 43 untested"));
     assert!(text.contains("## B9 · Reboot · FAIL"));
     assert!(text.contains("MV-DECK ZERO doctor"));
     h.state_mut().live.stop();
@@ -3254,6 +3254,25 @@ fn every_control_in_every_state_has_an_explanation() {
         h.state_mut().camera.found = vec![one.clone(), one];
         check(&mut h, View::Camera, &[]);
         {
+            use crate::hidden::Tab;
+            use crate::model::HiddenCommand as Hc;
+            use mv_deck::hidden::Where;
+            let hidden = Action::Hidden;
+            check(&mut h, View::Hidden, &[]);
+            check(&mut h, View::Hidden, &[hidden(Hc::Tab(Tab::Trackers))]);
+            check(&mut h, View::Hidden, &[hidden(Hc::Example(true))]);
+            check(&mut h, View::Hidden, &[hidden(Hc::Tab(Tab::Transmitters))]);
+            check(&mut h, View::Hidden, &[hidden(Hc::Start(Where::Before))]);
+            wait_for(&mut h, 20_000, |s| {
+                s.hidden.survey.passes(Where::Before) > 1
+            });
+            check(&mut h, View::Hidden, &[hidden(Hc::Start(Where::Room))]);
+            wait_for(&mut h, 20_000, |s| s.hidden.finds.len() > 1);
+            check(&mut h, View::Hidden, &[]);
+            check(&mut h, View::Hidden, &[hidden(Hc::Follow(0))]);
+            check(&mut h, View::Hidden, &[hidden(Hc::Example(false))]);
+        }
+        {
             use crate::model::ProbeCommand as Bc;
             use mv_deck::probe::Level;
             let probe = Action::Probe;
@@ -4976,4 +4995,74 @@ fn a_port_in_use_is_refused_by_name() {
     h.run_steps(2);
     assert!(!h.state().gps.active());
     h.state_mut().terminal.stop();
+}
+
+#[test]
+fn hidden_devices_are_found_in_the_invented_flat_on_all_three_tabs() {
+    use crate::hidden::Tab;
+    use mv_deck::hidden::Where;
+    let mut h = harness();
+    h.state_mut().camera = crate::camera::Camera::with("/nonexistent", "/nonexistent");
+    h.state_mut().app.apply(Action::Show(View::Hidden));
+    h.run_steps(2);
+    h.get_by_label("Show an example").click();
+    // The lens is ringed, the blinking router is not.
+    wait_for(&mut h, 20_000, |s| !s.hidden.glints.is_empty());
+    let glints = h.state().hidden.glints.clone();
+    assert_eq!(glints.len(), 1, "{glints:?}");
+    let [x, y] = glints[0].at;
+    assert!((x * 640.0 - 334.0).abs() < 12.0 && (y * 480.0 - 122.0).abs() < 12.0);
+    assert!(h.state().camera.lenses);
+    // The camera's own page gets its usual pictures back, and no rings stay.
+    h.state_mut().app.apply(Action::Show(View::Camera));
+    h.run_steps(2);
+    assert!(!h.state().camera.lenses && !h.state().camera.example);
+    h.state_mut().app.apply(Action::Show(View::Hidden));
+    h.run_steps(2);
+
+    h.get_by_label("Transmitters").click();
+    h.run_steps(2);
+    assert!(h.state().camera.picture.is_none(), "nobody is filmed");
+    let passes = |s: &Shell, at| s.hidden.survey.passes(at);
+    h.get_by_label("1 · Listen elsewhere").click();
+    wait_for(&mut h, 20_000, move |s| passes(s, Where::Before) >= 2);
+    h.get_by_label("2 · Listen in the room").click();
+    wait_for(&mut h, 20_000, move |s| passes(s, Where::Room) >= 3);
+    h.get_by_label("Stop").click();
+    h.run_steps(2);
+    assert_eq!(h.state().hidden.finds.len(), 2);
+    let find = h.state().hidden.finds[0];
+    let name = format!("{:.2} MHz", f64::from(find.peak_khz) / 1e3);
+    h.get_by_label(&name).click();
+    wait_for(&mut h, 20_000, |s| {
+        s.hidden.follow.as_ref().is_some_and(|f| f.past.len() > 12)
+    });
+    h.get_by_label("Back to the list").click();
+    h.run_steps(2);
+    assert!(h.state().hidden.follow.is_none());
+
+    h.get_by_label("Trackers").click();
+    h.run_steps(2);
+    assert_eq!(h.state().hidden.tab, Tab::Trackers);
+    assert_eq!(h.state().hidden.trackers.len(), 2);
+    h.get_by_label("End example").click();
+    h.run_steps(2);
+    assert!(h.state().hidden.trackers.is_empty());
+    // Three tabs, five finds: the deck shook for each of them.
+    assert!(h.state().hidden.found >= 5);
+}
+
+#[test]
+fn without_a_receiver_the_search_for_transmitters_says_why() {
+    use crate::model::HiddenCommand as Hc;
+    let mut h = harness();
+    h.state_mut().app.apply(Action::Show(View::Hidden));
+    h.state_mut()
+        .hidden_command(Hc::Tab(crate::hidden::Tab::Transmitters));
+    h.state_mut()
+        .hidden_command(Hc::Start(mv_deck::hidden::Where::Before));
+    h.run_steps(3);
+    let s = h.state();
+    assert!(s.hidden.trouble.is_some() && !s.hidden.listens());
+    assert!(s.spectrum.receiver_error.is_none(), "said here, not there");
 }

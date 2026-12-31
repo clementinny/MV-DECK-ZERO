@@ -1,4 +1,4 @@
-//! The bench checklist from docs/firmware.md, B1 to B44, as a guided list.
+//! The bench checklist from docs/firmware.md, B1 to B45, as a guided list.
 //!
 //! The person decides every verdict. The app only shows evidence it has
 //! counted itself, and only from links opened on a real serial port: a
@@ -57,7 +57,7 @@ pub struct Check {
     pub evidence: Evidence,
 }
 
-pub const CHECKS: [Check; 44] = [
+pub const CHECKS: [Check; 45] = [
     Check {
         id: "B1",
         title: "RP2040 enumerates on Linux",
@@ -364,6 +364,13 @@ pub const CHECKS: [Check; 44] = [
         title: "Debug wires",
         steps: "After B43. Use a small STM32F103 board that has nothing connected, with D0 on SWCLK, D1 on SWDIO, D2 on its reset, GND and VT. Look at SWCLK and SWDIO with an oscilloscope if there is one: about 1 MHz, clean edges, and no moment in which both sides drive SWDIO. In Debug connect, halt, step ten times, restart, and go on. Read the program and compare it with the file that was programmed. Pull the USB cable of the module while the processor is halted. Load a program that switches SWD off, and connect in reset. Do the same with one Cortex-M0 and one Cortex-M4. Last try a chip whose readout protection is on.",
         pass: "The chip and its flash size are right. The ten steps follow the program's listing. The file is equal byte by byte. The processor runs again within two seconds after the cable was pulled, or after its own reset; note which. In reset the connection succeeds where the plain one fails. The protected chip refuses and is still protected afterwards.",
+        evidence: Evidence::None,
+    },
+    Check {
+        id: "B45",
+        title: "Hidden devices",
+        steps: "Only with devices of your own. After B42: solder the red LED and its resistor, open the Camera page and see that the LED stays dark, then open Hidden devices. In a dark room put an old phone with its back camera towards you on a shelf, beside a pair of glasses and a router that blinks. Look at it from 1, 2 and 3 m, straight and from 20 degrees aside. Then Transmitters: two passes outside, then go inside and press the key of a 433 MHz remote control now and then during three passes. Follow it with the deck. Repeat with a second phone that makes a call, on SIM. Last, Trackers with a tag of your own whose owner's phone is switched off for a day.",
+        pass: "The phone's lens is ringed within ten seconds, the router is not. Note from how far and from which angle. The remote control is in the list at its own frequency, and its level rises on the way to it. Note whether the call was heard, and in how many passes. The tag is named with its kind.",
         evidence: Evidence::None,
     },
 ];
@@ -685,13 +692,13 @@ mod tests {
         assert_eq!(again.entries[6].evidence, ["/dev/ttyS6 · CRC 0   odd"]);
         assert_eq!(again.entries[6].verdict, Verdict::Pass);
         assert_eq!(again.entries[1].verdict, Verdict::Fail);
-        assert_eq!(again.count(Verdict::Untested), 42);
+        assert_eq!(again.count(Verdict::Untested), 43);
         // Back to untested drops the line.
         let mut b = again;
         b.selected = 1;
         b.mark(Verdict::Untested, vec!["ignored".into()], 1)
             .unwrap();
-        assert_eq!(Bench::open(file).count(Verdict::Untested), 43);
+        assert_eq!(Bench::open(file).count(Verdict::Untested), 44);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -709,7 +716,7 @@ mod tests {
         for c in &CHECKS {
             assert!(r.contains(&format!("## {} · {}", c.id, c.title)));
         }
-        assert!(r.contains("0 pass · 0 fail · 1 skipped · 43 untested"));
+        assert!(r.contains("0 pass · 0 fail · 1 skipped · 44 untested"));
         assert!(r.contains("## B10 · Distance · SKIPPED"));
         assert!(r.contains("- no target yet"));
         assert!(r.contains("OK    system     test host"));

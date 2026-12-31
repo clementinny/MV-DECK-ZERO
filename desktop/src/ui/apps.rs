@@ -516,7 +516,9 @@ impl Shell {
         use mv_deck::protocol::radio::Radio;
         let view = self.app.view;
 
-        let wanted = matches!(view, View::Spectrum | View::Rf) || self.rf.running.is_some();
+        let wanted = matches!(view, View::Spectrum | View::Rf)
+            || self.rf.running.is_some()
+            || self.hidden.listens() && self.hidden.flat.is_none();
         let real = self.spectrum.source.origin() == mv_deck::hal::Origin::Hardware;
         if self.spectrum.resting && wanted {
             self.spectrum.resting = false;
@@ -1064,6 +1066,7 @@ impl Shell {
             searching: self.bluetooth.searching().is_some(),
             captures: self.probe.captures,
             memories: self.probe.memories,
+            hidden: self.hidden.found,
             chip: self.probe.chip.is_some() || self.probe.debug.is_some(),
             halted: self
                 .probe
@@ -1098,7 +1101,9 @@ impl Shell {
             alarm: self.links().any(crate::haptics::tripped),
             receiver: self.spectrum.source.origin() == mv_deck::hal::Origin::Hardware
                 && !self.spectrum.resting
-                || self.fm.on() && self.fm.uses_receiver(),
+                || self.fm.on() && self.fm.uses_receiver()
+                || self.app.view == crate::model::View::Hidden
+                    && self.hidden.tab == crate::hidden::Tab::Lenses,
             battery_low,
             dark: self.screen.stage == crate::screen::Stage::Off,
             patterns: self.prefs.settings.light_patterns != crate::cues::NEVER,
@@ -1198,12 +1203,118 @@ impl Shell {
         }
     }
 
+    pub fn hidden_command(&mut self, c: crate::model::HiddenCommand) {
+        use crate::model::HiddenCommand as C;
+        use mv_deck::hidden::{Follow, Survey};
+        match c {
+            C::Tab(t) => {
+                self.leave_hidden();
+                self.hidden.tab = t;
+            }
+            C::Anew => self.hidden.look_anew(),
+            C::Range(r) => {
+                self.leave_hidden();
+                self.hidden.survey = Survey::new(r);
+                self.hidden.finds.clear();
+            }
+            C::Start(at) => {
+                if self.take_receiver() && self.hidden.survey.start(at) {
+                    self.hidden.finds.clear();
+                }
+            }
+            C::Follow(k) => {
+                let find = self.hidden.finds.get(k).copied();
+                self.hidden.survey.stop();
+                if let Some(f) = find.filter(|_| self.take_receiver()) {
+                    self.hidden.follow = Some(Follow::new(&f));
+                }
+            }
+            C::Stop => self.leave_hidden(),
+            C::Example(on) => {
+                self.leave_hidden();
+                self.camera.stop();
+                self.hidden.example(on);
+            }
+        }
+    }
+
+    /// The receiver with a gain that stands still, so that two places can be
+    /// compared. False with the reason on the page.
+    fn take_receiver(&mut self) -> bool {
+        self.hidden.trouble = None;
+        if self.hidden.flat.is_some() {
+            return true;
+        }
+        let real = |s: &Self| s.spectrum.source.origin() == mv_deck::hal::Origin::Hardware;
+        if self.spectrum.resting || !real(self) {
+            self.device_command(DeviceCommand::UseReceiver(true));
+        }
+        let result = match self.spectrum.receiver_error.take() {
+            Some(e) => Err(e),
+            None => self.spectrum.source.fix_gain(true),
+        };
+        match result {
+            Ok(()) => {
+                let hz = self.spectrum.source.center_hz();
+                self.hidden.back_to.get_or_insert(hz);
+                true
+            }
+            Err(e) => {
+                self.hidden.trouble = Some(e);
+                false
+            }
+        }
+    }
+
+    /// End listening, and give the receiver back as it was.
+    fn leave_hidden(&mut self) {
+        self.hidden.rest();
+        if let Some(hz) = self.hidden.back_to.take() {
+            let _ = self.spectrum.source.fix_gain(false);
+            let _ = self.spectrum.source.tune(hz);
+            self.spectrum.clear();
+        }
+    }
+
+    pub(super) fn hidden_frame(&mut self, ctx: &egui::Context) {
+        use crate::hidden::Tab;
+        if self.app.view != crate::model::View::Hidden || self.lock.asks() {
+            if self.hidden.listens() || self.hidden.back_to.is_some() {
+                self.leave_hidden();
+            }
+            return;
+        }
+        let now = Instant::now();
+        match self.hidden.tab {
+            Tab::Lenses => {
+                if let Some(p) = &self.camera.picture {
+                    self.hidden.look(p, self.camera.count);
+                }
+            }
+            Tab::Transmitters => {
+                if self.hidden.listens() {
+                    self.hidden.listen(self.spectrum.source.as_mut(), now);
+                    if !self.hidden.listens() {
+                        self.leave_hidden();
+                    }
+                    ctx.request_repaint_after(Duration::from_millis(8));
+                }
+            }
+            Tab::Trackers => {
+                if let (None, Some(Ok(r))) = (&self.hidden.flat, &self.bluetooth.report) {
+                    self.hidden.note(&r.devices, now);
+                }
+            }
+        }
+    }
+
     /// Shake the deck for a press or a new alarm.
     pub(super) fn feel(&mut self, now: f64, press: bool) {
         let alarm =
             self.power.asks() || self.links().any(crate::haptics::tripped) || self.probe.trouble();
-        // A chip's memory is there, and the hands may leave the clip.
-        let press = press | self.haptics.read(self.probe.memories);
+        // A chip's memory is there, and the hands may leave the clip; or
+        // something hidden was found while the eyes were on the room.
+        let press = press | self.haptics.read(self.probe.memories + self.hidden.found);
         // The motor would tilt the bubble, be heard by the microphone, come
         // between the parts of a new program, or shake a clip off its chip.
         let quiet = self.app.view == crate::model::View::Tilt

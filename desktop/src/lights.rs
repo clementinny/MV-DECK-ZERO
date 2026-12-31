@@ -31,6 +31,7 @@ pub enum Reason {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Now {
     pub alarm: bool,
+    /// The receiver runs, or the camera looks for a small reflection.
     pub receiver: bool,
     pub battery_low: bool,
     pub dark: bool,

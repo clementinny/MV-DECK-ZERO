@@ -16,9 +16,9 @@ use egui::{
 };
 use View::{
     Battery, Bench, Bluetooth, CalBook, Camera, Can, Clock, Compare, Curve, Dashboard, Debug,
-    Diagnostics, Files, Flash, Fm, Generator, Gps, Home, Jobs, Lights, LinkTest, Live, Lock, Logic,
-    Meter, Modules, OnAir, Radio, Remote, Replay, Rf, Screen, Sensors, Settings, Sources, Spectrum,
-    Supply, Surface, Tags, Terminal, Tilt, Timeline, Update, Wifi,
+    Diagnostics, Files, Flash, Fm, Generator, Gps, Hidden, Home, Jobs, Lights, LinkTest, Live,
+    Lock, Logic, Meter, Modules, OnAir, Radio, Remote, Replay, Rf, Screen, Sensors, Settings,
+    Sources, Spectrum, Supply, Surface, Tags, Terminal, Tilt, Timeline, Update, Wifi,
 };
 
 /// What pressing a control does beyond the screen.
@@ -375,6 +375,22 @@ pub const ENTRIES: &[Entry] = &[
     e(&[Debug], "Read the program", Real, "Reads this much from where the program begins. Nothing in the chip changes. A protected chip refuses."),
     e(&[Debug], "Again", Real, "Reads the program once more, in this size."),
     e(&[Debug], "Save the program", Here, "Saves what was read, to open it in Ghidra. The name holds the address that Ghidra asks for."),
+    e(&[Hidden], "Lenses", Here, "Looks for small points that shine back at the camera's lamp, as every lens does, even when its camera is off."),
+    e(&[Hidden], "Transmitters", Here, "Compares the radio signals of two places and lists what is new in the room."),
+    e(&[Hidden], "Trackers", Here, "Lists AirTags and similar tags nearby."),
+    e(&[Hidden], "Show an example", Here, "Shows an invented flat with a lens, two transmitters and two tags, to try this page without searching."),
+    e(&[Hidden], "End example", Here, "Leaves the invented flat. What it showed is forgotten."),
+    e(&[Hidden], "Look anew", Here, "Forgets the rings and begins again, for example in another corner."),
+    e(&[Hidden], "All", Here, "Goes through every band that the receiver can hear and that matters here. It forgets what was heard."),
+    e(&[Hidden], "Radio", Here, "Only simple radio microphones, sensors and remote controls. Quicker than all bands. It forgets what was heard."),
+    e(&[Hidden], "SIM", Here, "Only where phones send, up to 1.76 GHz: for bugs and GPS trackers with a SIM. It forgets what was heard."),
+    e(&[Hidden], "1 · Listen elsewhere", Here, "Learns what is normal in this neighbourhood. It only listens. What was heard in the room is forgotten."),
+    e(&[Hidden], "2 · Listen in the room", Here, "Goes through the same bands again and lists what is much stronger here. It only listens."),
+    e(&[Hidden], "Stop", Off, "Ends listening. What was found stays on the page until you leave the deck off or choose other bands."),
+    e(&[Hidden], "{} MHz", Here, "Follows this transmitter: its strength shows whether you come nearer."),
+    e(&[Hidden], "Back to the list", Off, "Ends following and shows what was found."),
+    e(&[Hidden], "Search for {} s", Here, "Lets Bluetooth look for devices nearby. It connects to none of them."),
+    e(&[Hidden], "Stop · {} s left", Off, "Ends the search. What was found stays."),
     e(&[Camera], "Picture", Here, "What the camera sees. Drag it to see another part when it is enlarged."),
     e(&[Camera], "Take a photo", Here, "Saves the whole picture as a file in the captures folder, or in the open job. You find it in Files."),
     e(&[Camera], "Hold still", Here, "Keeps this picture on the screen, for example to look at a solder joint calmly."),
@@ -642,6 +658,7 @@ pub fn about(v: View) -> &'static str {
         Logic => "What the eight lines of the PROBE socket do in a circuit you do not know, and what is said on them. For 1.8 to 5 V, never for anything joined to the mains.",
         Flash => "Reads the memory of an SPI flash chip through the clip on the FLASH socket, for example the program of a router of your own. It never writes to a chip.",
         Debug => "Connects to an Arm Cortex-M processor over its two debug wires: what it is, where it stands, its registers and its memory. It cannot change the program. Use it on your own devices.",
+        Hidden => "Looks for hidden cameras, radio microphones and trackers in a room that you rent, or in your own car. It only looks and listens. It cannot find everything.",
         Camera => "What a USB camera sees, normally the one in the deck. Enlarged it helps to look at solder joints. It is on only while this page is open.",
         Screen => "How bright the screen is, and when it gets darker or goes off while nobody touches the deck.",
         Lock => "A PIN that keeps others from using the deck. It is no encryption: read on the right what it does not do.",

@@ -20,6 +20,9 @@ pub const PLAIN: Size = [640, 480];
 /// Few pictures a second, but a solder joint stays sharp when enlarged. The
 /// largest that the deck's own module can do.
 pub const DETAILED: Size = [1600, 1200];
+/// The deck's own camera lights its lamp in every second picture of this
+/// size, which nothing else asks for. See [`mv_deck::hidden::Lenses`].
+pub const LENSES: Size = [1024, 768];
 /// Of the invented picture.
 const W: usize = PLAIN[0];
 const H: usize = PLAIN[1];
@@ -200,6 +203,8 @@ pub struct Camera {
     pub held: bool,
     /// [`DETAILED`] pictures instead of [`PLAIN`] ones.
     pub detailed: bool,
+    /// Looking for hidden lenses: [`LENSES`] pictures, with the lamp.
+    pub lenses: bool,
     pub picture: Option<Picture>,
     /// Counts the pictures shown, for the drawing.
     pub count: u64,
@@ -225,6 +230,7 @@ impl Default for Camera {
             example: false,
             held: false,
             detailed: false,
+            lenses: false,
             picture: None,
             count: 0,
             zoom: 0,
@@ -263,7 +269,11 @@ impl Camera {
                 .is_none_or(|d| now.saturating_duration_since(d).as_millis() >= 60);
             if due && !self.held {
                 self.drawn = Some(now);
-                self.show(example(self.count));
+                self.show(if self.lenses {
+                    dark_room(self.count)
+                } else {
+                    example(self.count)
+                });
             }
             return;
         }
@@ -362,11 +372,28 @@ impl Camera {
     }
 
     fn size(&self) -> Size {
-        if self.detailed {
+        if self.lenses {
+            LENSES
+        } else if self.detailed {
             DETAILED
         } else {
             PLAIN
         }
+    }
+
+    /// For the search for lenses, or for looking.
+    pub fn for_lenses(&mut self, on: bool) {
+        if self.lenses != on {
+            self.stop();
+            self.example = false;
+            self.lenses = on;
+            self.zoom_to(0);
+        }
+    }
+
+    /// Where a place in the camera's own picture is in the turned one.
+    pub fn shown_at(&self, at: [f32; 2]) -> [f32; 2] {
+        turned_back(at, 4 - self.turn % 4)
     }
 
     /// The camera begins anew in the other size. The last picture stays until
@@ -443,6 +470,46 @@ fn turned_back([x, y]: [f32; 2], turn: u8) -> [f32; 2] {
         1 => [y, 1.0 - x],
         2 => [1.0 - x, 1.0 - y],
         _ => [1.0 - y, x],
+    }
+}
+
+/// An invented dark room: a smoke detector with a lens in it that answers the
+/// lamp, a lamp behind a curtain, and a router that blinks on its own.
+fn dark_room(count: u64) -> Picture {
+    let sway = |s: f32| ((count as f32 / s).sin() * 4.0) as i32;
+    let (sx, sy) = (sway(9.0), sway(13.0));
+    let mut rgb = vec![0u8; W * H * 3];
+    for (k, c) in rgb.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let (x, y) = ((k % W) as i32 - sx, (k / W) as i32 - sy);
+        let far = |x0: i32, y0: i32| (x - x0).pow(2) + (y - y0).pow(2);
+        let mut color = if y > 350 { [20, 17, 15] } else { [30, 30, 36] };
+        // A shelf, a curtain with light behind it, a detector on the wall.
+        if (60..230).contains(&x) && (250..262).contains(&y) {
+            color = [58, 44, 34];
+        }
+        if (500..620).contains(&x) && y < 350 {
+            let fold = (x % 24 - 12).unsigned_abs() as u8;
+            color = [52 + fold, 48 + fold, 40 + fold];
+        }
+        if far(330, 120) < 46 * 46 {
+            color = [74, 74, 78];
+        }
+        if far(330, 120) < 14 * 14 {
+            color = [38, 38, 42];
+        }
+        if count.is_multiple_of(2) && far(334, 122) <= 8 {
+            color = [255, 120, 110];
+        }
+        if far(120, 240) <= 6 && (count / 7).is_multiple_of(2) {
+            color = [70, 255, 120];
+        }
+        *c = color;
+    }
+    Picture {
+        rgb,
+        size: PLAIN,
+        taken: Instant::now(),
+        example: true,
     }
 }
 

@@ -16,16 +16,16 @@ I am designing all of it: the electronics, the firmware of three microcontroller
 
 | | |
 | --- | --- |
-| **Software** | about 89,000 lines of Rust with its tests, 37 applications in one interface, in English and Romanian |
+| **Software** | about 91,000 lines of Rust with its tests, 38 applications in one interface, in English and Romanian |
 | **Firmware** | ESP32, RP2040 and ESP32-S3, in Rust without an operating system, over a binary protocol of my own |
 | **Hardware** | 4 four-layer boards in KiCad with 485 footprints, and a fifth one, optional, for RF |
 | **Size** | 178 commits; 591,508 lines added and 117,428 removed in the complete project, generated board files included |
 | **Quality** | more than 700 automated tests; every change is built for Linux on x86-64 and ARM64, for Windows and for [all three microcontrollers](https://github.com/clementinny/MV-DECK-ZERO/actions/workflows/design.yml) |
-| **Stage** | designed, with an independent review of the boards next. **None has been made yet**, so nothing here is a measured result |
+| **Stage** | designed and checked only by its designer; the first board is about to be ordered. **None has been made yet**, so nothing here is a measured result |
 
 ## One screen for the whole bench
 
-![Nine of the 37 applications: launcher, spectrum, DC supply, radio, timeline, RF bench, multimeter, GPS and lights. All data simulated.](docs/apps.jpg)
+![Nine of the 38 applications: launcher, spectrum, DC supply, radio, timeline, RF bench, multimeter, GPS and lights. All data simulated.](docs/apps.jpg)
 
 Every application runs today against a simulated deck that speaks the same protocol as the firmware. What is simulated says so on the screen.
 
@@ -36,6 +36,7 @@ Every application runs today against a simulated deck that speaks the same proto
 | **Signals** | Waveform generator, RF generator from 35 MHz to 4.4 GHz, component tester, spectrum and waterfall over RTL-SDR, FM radio |
 | **Links** | LoRa, sub-GHz and 2.4 GHz packets, CAN, RS485, RS232, serial terminal with NMEA and Modbus, Wi-Fi and Bluetooth, NFC and 125 kHz tags, infrared remotes, GPS |
 | **Unknown circuits** | Eight-line logic capture that finds UART, I²C and SPI by itself, SPI flash chips read twice, compared and searched, and Cortex-M processors halted, stepped and read over SWD |
+| **Hidden devices** | In a rented room: lenses that shine back at a blinking lamp, transmitters that are new compared with outside, and Bluetooth trackers |
 | **Evidence** | One timeline for all of it, automatic saving of the seconds around a fault, replay, comparison, repair jobs with notes, CSV export |
 
 ## The hardware
@@ -62,7 +63,7 @@ The KiCad files are not in this repository. [Ask me about them](https://github.c
 ```mermaid
 flowchart LR
   subgraph Linux["NanoPi R76S · Linux"]
-    app["Desktop application<br/>37 views, egui"] --- lib["Library<br/>decoding, logs, replay, analysis"]
+    app["Desktop application<br/>38 views, egui"] --- lib["Library<br/>decoding, logs, replay, analysis"]
   end
   lib <-->|"framed binary protocol, UART"| esp["ESP32<br/>sensors, radios, supply, meter"]
   lib <-->|"USB: keys, mouse, audio, 5 serial ports"| rp["RP2040<br/>panel, lights, sound, infrared"]
@@ -98,10 +99,10 @@ The first question of the project, four missing messages and the voltage dip bef
 
 ## Where it stands
 
-Of 106 planned features, 95 are written, 4 run on the simulator only, 2 are planned and 5 are optional. **Written does not mean measured:** the [bench checklist](docs/firmware.md#bench-checklist) has 42 checks that wait for the boards.
+Of 110 planned features, 99 are written, 4 run on the simulator only, 2 are planned and 5 are optional. **Written does not mean measured:** the [bench checklist](docs/firmware.md#bench-checklist) has 45 checks that wait for the boards.
 
-1. Independent review of the schematics and boards
-2. First boards, brought up step by step
+1. The first board, MVZ-PWR: made, soldered and measured step by step
+2. The other boards, one at a time
 3. Bench checks, then the case around measured parts
 4. A real sensor fault, caught in the field
 
@@ -117,7 +118,7 @@ About 96% of the code is here, with its real history. The board files, the parts
 
 MV-DECK ZERO is an original design: the idea, the architecture, the boards, the protocol, the interface and the case were made for this project. The libraries and the few pieces that come from others are [named here](LICENSE.md#from-others).
 
-I set the goals and requirements, choose and source the parts and take the design decisions. Much of the code and the KiCad generators is written with AI coding agents (Claude Code, with Codex as reviewer), under rules that I keep strict: small pull requests, tests for everything, no invented measurements, no board ordered before an independent review. The commits show who wrote what.
+I set the goals and requirements, choose and source the parts and take the design decisions. Much of the code and the KiCad generators is written with AI coding agents (Claude Code, with Codex as reviewer), under rules that I keep strict: small pull requests, tests for everything, no invented measurements, one board ordered at a time, and measured before the next. The commits show who wrote what.
 
 ---
 

@@ -26,7 +26,7 @@ fn zoom_name(z: f32) -> String {
 }
 
 /// The picture inside `area`, as large as it fits. Returns where it is.
-fn picture(ui: &mut Ui, area: Rect, c: &Camera) -> Rect {
+pub(super) fn picture(ui: &mut Ui, area: Rect, c: &Camera) -> Rect {
     let sideways = c.turn % 2 == 1;
     let [w, h] = c.picture.as_ref().map_or(PLAIN, |p| p.size);
     let (w, h) = if sideways { (h, w) } else { (w, h) };

@@ -21,6 +21,7 @@ pub mod flash;
 pub mod fm;
 pub mod gnss;
 pub mod hal;
+pub mod hidden;
 pub mod hostcheck;
 pub mod infrared;
 pub mod link;

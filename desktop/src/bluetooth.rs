@@ -30,6 +30,8 @@ pub struct Device {
     pub rssi: Option<i16>,
     pub paired: bool,
     pub connected: bool,
+    /// What it sends marks it as a tag for finding things.
+    pub tracker: Option<mv_deck::hidden::Tracker>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -37,6 +39,29 @@ pub struct Report {
     pub adapters: Vec<Adapter>,
     /// Connected first, then paired, then the strongest.
     pub devices: Vec<Device>,
+}
+
+/// What a device sends beside its name, looked through for a tracker's mark.
+fn tracker(d: &Value) -> Option<mv_deck::hidden::Tracker> {
+    let bytes = |v: &Value| -> Vec<u8> {
+        let all = v["data"].as_array().into_iter().flatten();
+        all.filter_map(|b| b.as_u64()?.try_into().ok()).collect()
+    };
+    let list = |k: &str, number: fn(&str) -> Option<u16>| -> Vec<(u16, Vec<u8>)> {
+        let all = d[k]["data"].as_object().into_iter().flatten();
+        all.filter_map(|(id, v)| Some((number(id)?, bytes(v))))
+            .collect()
+    };
+    // A 16-bit service number is written out in the long form.
+    let short = |id: &str| {
+        let id = id.strip_prefix("0000")?;
+        let id = id.strip_suffix("-0000-1000-8000-00805f9b34fb")?;
+        u16::from_str_radix(id, 16).ok()
+    };
+    mv_deck::hidden::tracker(
+        &list("ManufacturerData", |id| id.parse().ok()),
+        &list("ServiceData", short),
+    )
 }
 
 /// Read busctl's JSON answer to `GetManagedObjects`.
@@ -67,6 +92,7 @@ pub fn parse(text: &str) -> Result<Report, String> {
                 rssi: d["RSSI"]["data"].as_i64().and_then(|v| v.try_into().ok()),
                 paired: flag(d, "Paired"),
                 connected: flag(d, "Connected"),
+                tracker: tracker(d),
             });
         }
     }
@@ -256,6 +282,27 @@ mod tests {
             ]
         );
         assert!(r.devices[0].connected && r.devices[0].paired);
+    }
+
+    #[test]
+    fn tags_are_known_by_what_they_send() {
+        let device = |extra: &str| {
+            let text = format!(
+                r#"{{"data":[{{"/d":{{"org.bluez.Device1":{{"Address":{{"type":"s","data":"02:00:00:00:00:20"}},{extra}}}}}}}]}}"#
+            );
+            parse(&text).unwrap().devices[0].tracker
+        };
+        use mv_deck::hidden::Tracker;
+        let apple = r#""ManufacturerData":{"type":"a{qv}","data":{"76":{"type":"ay","data":[18,25,16,7]}}}"#;
+        assert_eq!(device(apple), Some(Tracker::Apple));
+        let samsung = r#""ServiceData":{"type":"a{sv}","data":{"0000fd5a-0000-1000-8000-00805f9b34fb":{"type":"ay","data":[19]}}}"#;
+        assert_eq!(device(samsung), Some(Tracker::Samsung));
+        assert_eq!(device(r#""RSSI":{"type":"n","data":-50}"#), None);
+        assert!(parse(ANSWER)
+            .unwrap()
+            .devices
+            .iter()
+            .all(|d| d.tracker.is_none()));
     }
 
     #[test]
