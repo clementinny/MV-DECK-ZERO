@@ -317,6 +317,7 @@ impl Shell {
                 }
             }
             View::Camera => empty(tr("The camera is on only while its page is open.")),
+            View::Hidden => empty(tr("It searches only while its page is open.")),
             View::Logic | View::Flash | View::Debug => {
                 empty(tr("The probe board works only while its page is open."))
             }

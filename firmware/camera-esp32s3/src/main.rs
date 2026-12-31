@@ -17,6 +17,7 @@ use embassy_usb::class::uvc::device::{self as uvc, Format, Frame, PixelFormat};
 use embassy_usb::{Builder, UsbDeviceSpeed};
 use esp_hal::clock::CpuClock;
 use esp_hal::dma::DmaRxBuf;
+use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c, SoftwareTimeout};
 use esp_hal::lcd_cam::cam::{Camera, Config as CamConfig, EofMode, VsyncFilterThreshold};
 use esp_hal::lcd_cam::LcdCam;
@@ -139,6 +140,7 @@ async fn take_pictures(
     mut bench: Bench<'_>,
     sensor: Option<Sensor>,
     mut camera: Camera<'_, Async>,
+    mut lamp: Output<'_>,
     desk: &Desk,
 ) {
     let Some(sensor) = sensor else {
@@ -148,8 +150,11 @@ async fn take_pictures(
     // The size that the sensor is set to, and its compression.
     let mut running: Option<(Size, Compression)> = None;
     let mut last = Instant::now();
+    // The picture under way began before the lamp was switched.
+    let mut mixed = false;
     loop {
         let Some(size) = desk.wanted.get() else {
+            lamp.set_low();
             if running.take().is_some() {
                 bench.play(sensor, sensor.sleep()).await;
                 let _ = writeln!(bench.log, "Nobody looks: the sensor sleeps.\r");
@@ -165,10 +170,19 @@ async fn take_pictures(
             let _ = writeln!(bench.log, "Pictures of {:?}\r", size.pixels());
             running = Some((size, Compression::new(size.quality())));
             last = Instant::now();
+            lamp.set_low();
+            mixed = true;
         }
         if last.elapsed() > SENSOR_STUCK {
             let _ = writeln!(bench.log, "No picture: the sensor is started anew.\r");
             running = None;
+            continue;
+        }
+        // For hidden lenses every second picture has the lamp. None of them
+        // may be replaced by a newer one, or two alike would follow.
+        if size.with_lamp() && desk.ready.borrow().is_some() {
+            last = Instant::now();
+            yield_now().await;
             continue;
         }
         let Some(buffer) = desk.take_empty() else {
@@ -191,8 +205,16 @@ async fn take_pictures(
         (camera, buffer) = transfer.stop();
         let length = buffer.number_of_received_bytes().min(PICTURE);
         match end {
+            Some(Ok(())) if mixed => {
+                mixed = false;
+                desk.give_back(buffer);
+            }
             Some(Ok(())) if jpeg(&buffer.as_slice()[..length]).is_some() => {
                 last = Instant::now();
+                if size.with_lamp() {
+                    lamp.toggle();
+                    mixed = true;
+                }
                 let old = desk.ready.borrow_mut().replace((buffer, length, size));
                 if let Some((old, ..)) = old {
                     desk.give_back(old);
@@ -284,6 +306,10 @@ fn start() -> ! {
         .with_data7(p.GPIO16)
         .into_async();
 
+    // A red LED with 100 ohms beside the lens. Nothing on these boards uses
+    // the pin.
+    let lamp = Output::new(p.GPIO21, Level::Low, OutputConfig::default());
+
     let mut bench = Bench { bus, log };
     // The sensor answers only after it has had its clock for a while.
     block_on(wait(Duration::from_millis(50)));
@@ -334,7 +360,7 @@ fn start() -> ! {
     block_on(join3(
         usb.run(),
         send_pictures(uvc, &desk),
-        take_pictures(bench, sensor, camera, &desk),
+        take_pictures(bench, sensor, camera, lamp, &desk),
     ));
     unreachable!()
 }

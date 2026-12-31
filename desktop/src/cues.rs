@@ -56,6 +56,7 @@ pub fn mark(v: View) -> Cue {
         View::Sources => (FALL, WHITE),
         View::Jobs => (ROUND, WHITE),
         View::Camera => (GLOW, WHITE),
+        View::Hidden => (ROUND, ORANGE),
         View::Logic => (SWEEP, ORANGE),
         View::Flash => (RISE, ORANGE),
         View::Debug => (GLOW, ORANGE),
@@ -94,6 +95,7 @@ pub enum Event {
     NetworksFound,
     BluetoothDone,
     Captured,
+    HiddenFound,
     ChipFound,
     MemoryRead,
     Halted,
@@ -109,7 +111,7 @@ pub enum Event {
 }
 
 impl Event {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::ChargerTrouble,
         Self::ProbeTrouble,
         Self::Disconnected,
@@ -131,6 +133,7 @@ impl Event {
         Self::NetworksFound,
         Self::BluetoothDone,
         Self::Captured,
+        Self::HiddenFound,
         Self::ChipFound,
         Self::MemoryRead,
         Self::Halted,
@@ -167,6 +170,7 @@ impl Event {
             Self::NetworksFound => (SWEEP, NEON),
             Self::BluetoothDone => (SWEEP, WHITE),
             Self::Captured => (SWEEP, ORANGE),
+            Self::HiddenFound => (SWEEP, RED),
             Self::ChipFound => (GLOW, ORANGE),
             Self::MemoryRead => (RISE, ORANGE),
             Self::Halted => (FALL, ORANGE),
@@ -205,6 +209,7 @@ impl Event {
             Self::NetworksFound => tr("Wi-Fi found"),
             Self::BluetoothDone => tr("Bluetooth"),
             Self::Captured => tr("Captured"),
+            Self::HiddenFound => tr("Something hidden found"),
             Self::ChipFound => tr("Chip found"),
             Self::MemoryRead => tr("Memory read"),
             Self::Halted => tr("Halted"),
@@ -289,6 +294,8 @@ pub struct Moment {
     /// The probe board: captures and memories so far, whether a chip is
     /// known and a processor stands, and whether the person has to look.
     pub captures: u64,
+    /// Points, transmitters and tags found on Hidden devices so far.
+    pub hidden: u64,
     pub memories: u64,
     pub chip: bool,
     pub halted: bool,
@@ -355,6 +362,7 @@ impl Cues {
             (E::NetworksFound, on(was.networks, is.networks)),
             (E::BluetoothDone, on(is.searching, was.searching)),
             (E::Captured, is.captures > was.captures),
+            (E::HiddenFound, is.hidden > was.hidden),
             (E::ChipFound, on(was.chip, is.chip)),
             (E::MemoryRead, is.memories > was.memories),
             (E::Halted, on(was.halted, is.halted)),
@@ -450,7 +458,7 @@ mod tests {
     #[test]
     fn what_happens_is_played_once() {
         use Event as E;
-        let cases: [Case; 22] = [
+        let cases: [Case; 23] = [
             (|m| m.trouble = true, E::ChargerTrouble),
             (|m| m.supply = true, E::PowerOn),
             (|m| m.signal = true, E::SignalOn),
@@ -464,6 +472,7 @@ mod tests {
             (|m| m.level = true, E::Level),
             (|m| m.networks = true, E::NetworksFound),
             (|m| m.captures = 1, E::Captured),
+            (|m| m.hidden = 1, E::HiddenFound),
             (|m| m.chip = true, E::ChipFound),
             (|m| m.memories = 1, E::MemoryRead),
             (|m| m.halted = true, E::Halted),

@@ -334,7 +334,7 @@ pub enum View {
     Modules,
     /// The controllers' programs. Opens from Modules.
     Update,
-    /// Guided bench checklist, B1 to B44.
+    /// Guided bench checklist, B1 to B45.
     Bench,
     /// Serial terminal with NMEA and Modbus decoders.
     Terminal,
@@ -372,6 +372,8 @@ pub enum View {
     Screen,
     /// The deck's camera.
     Camera,
+    /// Lenses, transmitters and trackers in a rented room.
+    Hidden,
     /// The probe board: signals of an unknown circuit.
     Logic,
     /// The probe board: the memory of an SPI flash chip.
@@ -395,7 +397,7 @@ pub enum View {
 impl View {
     /// The Replay application's own tabs.
     pub const REPLAY_TABS: [Self; 3] = [Self::Dashboard, Self::Replay, Self::Compare];
-    pub const EVERY: [Self; 44] = [
+    pub const EVERY: [Self; 45] = [
         Self::Home,
         Self::Dashboard,
         Self::Replay,
@@ -430,6 +432,7 @@ impl View {
         Self::CalBook,
         Self::Screen,
         Self::Camera,
+        Self::Hidden,
         Self::Logic,
         Self::Flash,
         Self::Debug,
@@ -478,6 +481,7 @@ impl View {
             Self::CalBook => tr("Calibrations"),
             Self::Screen => tr("Screen"),
             Self::Camera => tr("Camera"),
+            Self::Hidden => tr("Hidden devices"),
             Self::Logic => tr("Logic"),
             Self::Flash => tr("Flash"),
             Self::Debug => tr("Debug"),
@@ -528,6 +532,7 @@ impl View {
             Self::CalBook => "calibrations",
             Self::Screen => "screen",
             Self::Camera => "camera",
+            Self::Hidden => "hidden",
             Self::Logic => "logic",
             Self::Flash => "flash",
             Self::Debug => "debug",
@@ -555,7 +560,7 @@ impl View {
 
 /// Launcher entries, top to bottom. Compare opens from Replay; Settings has
 /// the gear in the top bar.
-pub const TILES: [View; 37] = [
+pub const TILES: [View; 38] = [
     View::Dashboard,
     View::Bench,
     View::Live,
@@ -586,6 +591,7 @@ pub const TILES: [View; 37] = [
     View::Gps,
     View::Timeline,
     View::Camera,
+    View::Hidden,
     View::Files,
     View::Jobs,
     View::Diagnostics,
@@ -662,6 +668,7 @@ pub enum Action {
     Lock(LockCommand),
     Screen(ScreenCommand),
     Camera(CameraCommand),
+    Hidden(HiddenCommand),
     Probe(ProbeCommand),
     Lights(LightsCommand),
     Bluetooth(BluetoothCommand),
@@ -814,6 +821,21 @@ pub enum CameraCommand {
     /// Another part of the picture, in thousandths of it.
     Move(i16, i16),
     Next,
+    Example(bool),
+}
+
+/// Requests from the search for hidden devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HiddenCommand {
+    Tab(crate::hidden::Tab),
+    /// Forget the marked points and look again.
+    Anew,
+    Range(mv_deck::hidden::Range),
+    Start(mv_deck::hidden::Where),
+    /// End listening, or following.
+    Stop,
+    /// Follow the find at this place in the list.
+    Follow(usize),
     Example(bool),
 }
 
@@ -1044,6 +1066,7 @@ pub enum Effect {
     Lock(LockCommand),
     Screen(ScreenCommand),
     Camera(CameraCommand),
+    Hidden(HiddenCommand),
     Probe(ProbeCommand),
     Lights(LightsCommand),
     Bluetooth(BluetoothCommand),
@@ -1547,6 +1570,7 @@ impl App {
             Action::Lock(c) => return Effect::Lock(c),
             Action::Screen(c) => return Effect::Screen(c),
             Action::Camera(c) => return Effect::Camera(c),
+            Action::Hidden(c) => return Effect::Hidden(c),
             Action::Probe(c) => return Effect::Probe(c),
             Action::Lights(c) => return Effect::Lights(c),
             Action::Bluetooth(c) => return Effect::Bluetooth(c),

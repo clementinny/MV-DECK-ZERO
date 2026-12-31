@@ -21,6 +21,7 @@ mod flash;
 pub mod fm;
 pub mod generator;
 pub mod gps;
+mod hidden;
 pub mod home;
 pub mod jobs;
 mod lights;
@@ -111,6 +112,7 @@ pub struct Shell {
     pub lock: crate::lock::Lock,
     pub screen: crate::screen::Screen,
     pub camera: crate::camera::Camera,
+    pub hidden: crate::hidden::Hidden,
     pub probe: crate::probe::Probe,
     pub lights: crate::lights::Lights,
     cues: crate::cues::Cues,
@@ -200,6 +202,7 @@ impl Shell {
             lock: Default::default(),
             screen: Default::default(),
             camera: Default::default(),
+            hidden: Default::default(),
             probe: Default::default(),
             lights: Default::default(),
             cues: Default::default(),
@@ -313,6 +316,7 @@ impl Shell {
             Effect::Lock(c) => self.lock_command(c),
             Effect::Screen(c) => self.screen_command(c),
             Effect::Camera(c) => self.camera_command(c),
+            Effect::Hidden(c) => self.hidden_command(c),
             Effect::Probe(c) => self.probe_command(c),
             Effect::Lights(c) => self.lights_command(c),
             Effect::Wifi(c) => match c {
@@ -1184,7 +1188,13 @@ impl Shell {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         // Nobody is filmed behind a lock or a dark screen.
-        if self.app.view == View::Camera && !unseen && !self.lock.asks() {
+        let hidden = (self.app.view == View::Hidden).then_some(self.hidden.tab);
+        let lenses = hidden == Some(crate::hidden::Tab::Lenses);
+        if (self.app.view == View::Camera || lenses) && !unseen && !self.lock.asks() {
+            self.camera.for_lenses(lenses);
+            if lenses && self.hidden.flat.is_some() != self.camera.example {
+                self.camera.show_example(self.hidden.flat.is_some());
+            }
             self.camera.turn = self.prefs.settings.camera_turn;
             self.camera.poll(std::time::Instant::now());
             let ms = if self.camera.picture.is_some() {
@@ -1196,6 +1206,7 @@ impl Shell {
         } else {
             self.camera.stop();
         }
+        self.hidden_frame(&ctx);
         // A dark screen does not end a long reading, the lock does.
         let page = match self.app.view {
             View::Logic => Some(crate::probe::Page::Logic),
@@ -1210,7 +1221,8 @@ impl Shell {
         } else {
             self.probe.close();
         }
-        if self.app.view == View::Bluetooth {
+        let tags = hidden == Some(crate::hidden::Tab::Trackers);
+        if self.app.view == View::Bluetooth || tags {
             self.bluetooth.poll();
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         } else if self.bluetooth.searching().is_some() {
@@ -1362,6 +1374,7 @@ impl Shell {
             ),
             View::Wifi => wifi::show(ui, content, &self.wifi),
             View::Camera => camera::show(ui, content, &self.camera),
+            View::Hidden => hidden::show(ui, content, &self.hidden, &self.camera, &self.bluetooth),
             View::Logic => logic::show(ui, content, &self.probe),
             View::Flash => flash::show(ui, content, &self.probe),
             View::Debug => debug::show(ui, content, &self.probe),
@@ -2007,6 +2020,10 @@ impl Shell {
                 }
                 View::Logic | View::Flash | View::Debug => {
                     let (word, color) = logic::word(&self.probe);
+                    st(word, color, None)
+                }
+                View::Hidden => {
+                    let (word, color) = hidden::word(&self.hidden);
                     st(word, color, None)
                 }
                 View::Camera => {

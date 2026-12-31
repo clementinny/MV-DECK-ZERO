@@ -16,7 +16,7 @@ I am designing all of it: the electronics, the firmware of three microcontroller
 
 | | |
 | --- | --- |
-| **Software** | about 89,000 lines of Rust with its tests, 37 applications in one interface, in English and Romanian |
+| **Software** | about 91,000 lines of Rust with its tests, 38 applications in one interface, in English and Romanian |
 | **Firmware** | ESP32, RP2040 and ESP32-S3, in Rust without an operating system, over a binary protocol of my own |
 | **Hardware** | 4 four-layer boards in KiCad with 485 footprints, and a fifth one, optional, for RF |
 | **Size** | 178 commits; 591,508 lines added and 117,428 removed in the complete project, generated board files included |
@@ -25,7 +25,7 @@ I am designing all of it: the electronics, the firmware of three microcontroller
 
 ## One screen for the whole bench
 
-![Nine of the 37 applications: launcher, spectrum, DC supply, radio, timeline, RF bench, multimeter, GPS and lights. All data simulated.](docs/apps.jpg)
+![Nine of the 38 applications: launcher, spectrum, DC supply, radio, timeline, RF bench, multimeter, GPS and lights. All data simulated.](docs/apps.jpg)
 
 Every application runs today against a simulated deck that speaks the same protocol as the firmware. What is simulated says so on the screen.
 
@@ -36,6 +36,7 @@ Every application runs today against a simulated deck that speaks the same proto
 | **Signals** | Waveform generator, RF generator from 35 MHz to 4.4 GHz, component tester, spectrum and waterfall over RTL-SDR, FM radio |
 | **Links** | LoRa, sub-GHz and 2.4 GHz packets, CAN, RS485, RS232, serial terminal with NMEA and Modbus, Wi-Fi and Bluetooth, NFC and 125 kHz tags, infrared remotes, GPS |
 | **Unknown circuits** | Eight-line logic capture that finds UART, I²C and SPI by itself, SPI flash chips read twice, compared and searched, and Cortex-M processors halted, stepped and read over SWD |
+| **Hidden devices** | In a rented room: lenses that shine back at a blinking lamp, transmitters that are new compared with outside, and Bluetooth trackers |
 | **Evidence** | One timeline for all of it, automatic saving of the seconds around a fault, replay, comparison, repair jobs with notes, CSV export |
 
 ## The hardware
@@ -62,7 +63,7 @@ The KiCad files are not in this repository. [Ask me about them](https://github.c
 ```mermaid
 flowchart LR
   subgraph Linux["NanoPi R76S · Linux"]
-    app["Desktop application<br/>37 views, egui"] --- lib["Library<br/>decoding, logs, replay, analysis"]
+    app["Desktop application<br/>38 views, egui"] --- lib["Library<br/>decoding, logs, replay, analysis"]
   end
   lib <-->|"framed binary protocol, UART"| esp["ESP32<br/>sensors, radios, supply, meter"]
   lib <-->|"USB: keys, mouse, audio, 5 serial ports"| rp["RP2040<br/>panel, lights, sound, infrared"]

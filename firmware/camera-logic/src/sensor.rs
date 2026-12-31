@@ -36,6 +36,12 @@ impl Size {
         }
     }
 
+    /// Only the search for hidden lenses asks for this size. It compares
+    /// pictures with and without the lamp beside the camera.
+    pub const fn with_lamp(self) -> bool {
+        matches!(self, Self::Middle)
+    }
+
     pub fn of(width: u16, height: u16) -> Option<Self> {
         Self::ALL
             .into_iter()

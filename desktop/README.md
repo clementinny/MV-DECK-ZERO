@@ -80,6 +80,7 @@ The controls are found in the accessibility tree of the last frame and the texts
 | Wi-Fi | From the launcher. The networks nearby with channel, protection and strength, drawn over the channels they fill, and the least crowded of channels 1, 6 and 11 for a router. Press a network to follow its signal while you walk. It searches only while the screen is open, joins nothing and keeps nothing. It needs NetworkManager on Linux; **Show an example** has invented networks for any computer |
 | Calibrations | From the launcher. A diary that fills itself when you calibrate in Multimeter or Settings: date, reference, what you compared with, and how far off the reading was just before. That is the drift since the last time, drawn over the years. After a year an entry is marked. Write the name of your trusted instrument once. The book is `calibration-book.csv` beside the settings; it is only ever added to and changes no reading |
 | Camera | From the launcher. The live picture of a USB camera, enlarged up to 6 times by key or dial, turned, held still, or saved as a photo |
+| Hidden devices | From the launcher. For a room that you rent or your own car: lenses that shine back at the camera's blinking lamp, transmitters that are new compared with another place, and Bluetooth trackers |
 | Logic | From the launcher. Captures eight lines of a circuit and says what was said on them; the dial goes closer, a drag moves, Space captures |
 | Flash | From the launcher. Looks for an SPI flash chip on the clip, reads its memory twice, compares, and saves it |
 | Debug | From the launcher. Halts and steps a Cortex-M processor, shows its registers and memory, and saves its program; the dial moves through the memory |
@@ -246,6 +247,18 @@ All of this is in `job.txt`, plain text that can be edited by hand. It is read a
 
 ![Camera: an invented circuit board, not a real camera](screenshots/camera-1024x600.png)
 
+**Hidden devices** looks for what somebody may have hidden in a room that you rent, in three ways. **Finding nothing is no proof.**
+
+- **Lenses:** the lamp beside the deck's camera is lit in every second picture. What only reflects the room looks the same in both. A lens sends the light back to the lamp, so a small point comes and goes with it, even when its camera is off. That needs a dark room and works only from nearly straight ahead. Another USB camera has no lamp, and the page says so.
+- **Transmitters:** the RTL-SDR goes through nine bands with its gain held still, first at another place, then in the room. A channel that is 12 dB stronger is listed. Touch it to follow its strength while you walk. Phone modules send seldom, so several passes are needed, and the receiver ends at 1.76 GHz: 4G and 5G above that, Wi-Fi and anything that only records are not heard.
+- **Trackers:** AirTags and tags of Google's network, Samsung, Tile and Chipolo, by the marks that phones use to warn of them.
+
+It sends nothing, joins no network, and keeps nothing after the page is left behind. Leaving it gives the receiver back as it was.
+
+![Hidden devices: a lens found in an invented dark room](screenshots/hidden-1024x600.png)
+
+![Hidden devices: two invented transmitters that are new in the room](screenshots/hidden-transmitters-1024x600.png)
+
 **Logic**, **Flash** and **Debug** use the probe board behind the sockets PROBE and FLASH. Without it, *Show an example* works with an invented circuit and chip. The board is held only while one of these pages is open; leaving them takes the target supply away and lets a halted processor run on.
 
 - **Logic** connects to circuits of 1.8 to 5 V, **never to anything joined to the mains**: its ground is the deck's. Connect GND, then VT, then the lines.
@@ -390,6 +403,7 @@ According to the [FriendlyELEC wiki](https://wiki.friendlyelec.com/wiki/index.ph
 | `src/neon.rs` | The neon look: the colours exchanged just before they are drawn |
 | `src/onair.rs` | Sound for the FM transmitter: WAV, ffmpeg and the microphone |
 | `src/clock.rs` | Comparing and setting the deck's clock; the start-up program is [`../rust/clock.rs`](../rust/clock.rs) |
+| `src/hidden.rs` | What is kept while a room is looked through; the search is in [`../rust/hidden.rs`](../rust/hidden.rs) |
 | `src/surface.rs` | The infrared thermometer; the correction for the surface is in [`../rust/surface.rs`](../rust/surface.rs) |
 | `src/cpu.rs` | The processor's top speed on the deck while the battery is low |
 | `src/saver.rs` | What rests while nobody uses it |
