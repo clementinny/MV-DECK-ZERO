@@ -99,10 +99,10 @@ The first question of the project, four missing messages and the voltage dip bef
 
 ## Where it stands
 
-Of 106 planned features, 95 are written, 4 run on the simulator only, 2 are planned and 5 are optional. **Written does not mean measured:** the [bench checklist](docs/firmware.md#bench-checklist) has 42 checks that wait for the boards.
+Of 110 planned features, 99 are written, 4 run on the simulator only, 2 are planned and 5 are optional. **Written does not mean measured:** the [bench checklist](docs/firmware.md#bench-checklist) has 45 checks that wait for the boards.
 
 1. The first board, MVZ-PWR: made, soldered and measured step by step
-2. First boards, brought up step by step
+2. The other boards, one at a time
 3. Bench checks, then the case around measured parts
 4. A real sensor fault, caught in the field
 
@@ -118,7 +118,7 @@ About 96% of the code is here, with its real history. The board files, the parts
 
 MV-DECK ZERO is an original design: the idea, the architecture, the boards, the protocol, the interface and the case were made for this project. The libraries and the few pieces that come from others are [named here](LICENSE.md#from-others).
 
-I set the goals and requirements, choose and source the parts and take the design decisions. Much of the code and the KiCad generators is written with AI coding agents (Claude Code, with Codex as reviewer), under rules that I keep strict: small pull requests, tests for everything, no invented measurements, no board ordered before an independent review. The commits show who wrote what.
+I set the goals and requirements, choose and source the parts and take the design decisions. Much of the code and the KiCad generators is written with AI coding agents (Claude Code, with Codex as reviewer), under rules that I keep strict: small pull requests, tests for everything, no invented measurements, one board ordered at a time, and measured before the next. The commits show who wrote what.
 
 ---
 
