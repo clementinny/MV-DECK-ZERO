@@ -21,7 +21,7 @@ I am designing all of it: the electronics, the firmware of three microcontroller
 | **Hardware** | 4 four-layer boards in KiCad with 485 footprints, and a fifth one, optional, for RF |
 | **Size** | 178 commits; 591,508 lines added and 117,428 removed in the complete project, generated board files included |
 | **Quality** | more than 700 automated tests; every change is built for Linux on x86-64 and ARM64, for Windows and for [all three microcontrollers](https://github.com/clementinny/MV-DECK-ZERO/actions/workflows/design.yml) |
-| **Stage** | designed, with an independent review of the boards next. **None has been made yet**, so nothing here is a measured result |
+| **Stage** | designed and checked only by its designer; the first board is about to be ordered. **None has been made yet**, so nothing here is a measured result |
 
 ## One screen for the whole bench
 
