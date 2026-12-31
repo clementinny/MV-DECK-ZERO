@@ -11,7 +11,19 @@ pub enum Tab {
     #[default]
     Lenses,
     Transmitters,
+    /// One object after another, with a loop on the receiver's cable.
+    Objects,
     Trackers,
+}
+
+impl Tab {
+    /// What its survey begins with.
+    pub fn range(self) -> Range {
+        match self {
+            Self::Objects => Range::Object,
+            _ => Range::All,
+        }
+    }
 }
 
 /// A tracker and since when it is near.
@@ -29,6 +41,8 @@ pub struct Hidden {
     pub glints: Vec<Glint>,
     pub survey: Survey,
     pub finds: Vec<Find>,
+    /// The lines of an object lie on this clock for sound, in Hz.
+    pub clock: Option<u32>,
     pub follow: Option<Follow>,
     /// The invented flat, camera and trackers.
     pub flat: Option<SimFlat>,
@@ -51,6 +65,7 @@ impl Default for Hidden {
             glints: Vec::new(),
             survey: Survey::new(Range::default()),
             finds: Vec::new(),
+            clock: None,
             follow: None,
             flat: None,
             trackers: Vec::new(),
@@ -95,6 +110,7 @@ impl Hidden {
         // The invented receiver is quick, so that nobody waits for it.
         let (steps, dt) = match self.flat {
             Some(_) if self.follow.is_some() => (2, dt.min(50_000) / 2),
+            Some(_) if self.tab == Tab::Objects => (8, 16_000),
             Some(_) => (60, 4_000),
             None => (4, dt),
         };
@@ -121,6 +137,7 @@ impl Hidden {
         if self.follow.is_none() {
             let before = self.finds.len();
             self.finds = self.survey.found();
+            self.clock = mv_deck::hidden::sound_clock(&self.finds);
             self.found += self.finds.len().saturating_sub(before) as u64;
         }
     }
@@ -160,6 +177,7 @@ impl Hidden {
             tab,
             found,
             flat: on.then(SimFlat::default),
+            survey: Survey::new(tab.range()),
             ..Self::default()
         };
         if on {

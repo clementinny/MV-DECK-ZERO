@@ -218,9 +218,13 @@ pub enum Range {
     Microphones,
     /// Where phones send, and with them bugs and GPS trackers with a SIM.
     Phones,
+    /// What the clocks of running electronics let out, a few centimetres from
+    /// a loop on the receiver's cable.
+    Object,
 }
 
 impl Range {
+    /// Those for a whole room.
     pub const ALL: [Self; 3] = [Self::All, Self::Microphones, Self::Phones];
 }
 
@@ -232,6 +236,8 @@ pub enum Kind {
     Short,
     /// Phones send here, base stations do not.
     Phone,
+    /// A line from inside an object.
+    Clock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,6 +269,10 @@ pub const BANDS: [Band; 9] = [
     band(1_710_000, 1_764_000, Kind::Phone),
 ];
 
+/// For [`Range::Object`]: from the lowest that every RTL-SDR reaches, up to
+/// where broadcasts begin.
+const NEAR_BAND: Band = band(24_000, 80_000, Kind::Clock);
+
 /// What a channel holds, in kHz.
 pub const CHANNEL_KHZ: u32 = 20;
 /// Used of one tuning: the edges of a sweep are weak.
@@ -277,6 +287,8 @@ const STALE: u8 = 2;
 const LOOKS: u8 = 6;
 /// So much stronger than at the other place is a find, dB.
 pub const MORE_DB: f32 = 12.0;
+/// The same beside an object, where many sweeps are averaged.
+pub const MORE_NEAR_DB: f32 = 5.0;
 /// Channels apart that still belong to one transmitter.
 const GAP: usize = 6;
 
@@ -324,6 +336,8 @@ pub struct Survey {
     step: usize,
     /// Sweeps since the last tuning; `None` before it.
     sweeps: Option<u8>,
+    /// Beside an object: the power of the sweeps so far.
+    sum: Vec<f32>,
     running: bool,
 }
 
@@ -331,8 +345,10 @@ impl Survey {
     pub fn new(range: Range) -> Self {
         let mut bands = Vec::new();
         let mut channels = 0;
-        for b in BANDS {
+        for b in BANDS.into_iter().chain([NEAR_BAND]) {
             let wanted = match range {
+                Range::Object => b.kind == Kind::Clock,
+                _ if b.kind == Kind::Clock => false,
                 Range::All => true,
                 Range::Microphones => b.kind != Kind::Phone,
                 Range::Phones => b.kind == Kind::Phone,
@@ -353,6 +369,7 @@ impl Survey {
             tunings: Vec::new(),
             step: 0,
             sweeps: None,
+            sum: Vec::new(),
             running: false,
         }
     }
@@ -451,12 +468,26 @@ impl Survey {
         let Some(s) = source.sweep(dt_us) else {
             return Ok(());
         };
-        if done >= STALE {
+        let near = self.range == Range::Object;
+        if done < STALE {
+            self.sum.clear();
+        } else if near {
+            // A clock is steady: averaging lifts it out of the noise.
+            self.sum.resize(s.db.len(), 0.0);
+            for (a, db) in self.sum.iter_mut().zip(&s.db) {
+                *a += 10f32.powf(db / 10.0);
+            }
+        } else {
             self.take(&s);
         }
         if done + 1 < STALE + LOOKS {
             self.sweeps = Some(done + 1);
             return Ok(());
+        }
+        if near {
+            let mean = |a: &f32| 10.0 * (a / f32::from(LOOKS)).max(1e-14).log10();
+            let db = self.sum.iter().map(mean).collect();
+            self.take(&Sweep { db, ..s });
         }
         self.sweeps = None;
         self.step += 1;
@@ -490,11 +521,19 @@ impl Survey {
             place.db[c] = place.db[c].max(*db);
             // The upper half of the counter remembers the last pass.
             if self.at == Where::Room
-                && *db - self.usual(c) >= MORE_DB
+                && *db - self.usual(c) >= self.more()
                 && self.heard[c] >> 16 != pass & 0xFFFF
             {
                 self.heard[c] = (pass & 0xFFFF) << 16 | ((self.heard[c] & 0xFFFF) + 1);
             }
+        }
+    }
+
+    fn more(&self) -> f32 {
+        if self.range == Range::Object {
+            MORE_NEAR_DB
+        } else {
+            MORE_DB
         }
     }
 
@@ -519,11 +558,15 @@ impl Survey {
             let mut last: Option<usize> = None;
             for c in *first..first + n {
                 let more = self.room.db[c] - self.usual(c);
-                if !more.is_finite() || more < MORE_DB {
+                if !more.is_finite() || more < self.more() {
                     continue;
                 }
                 let from = b.from_khz + (c - first) as u32 * CHANNEL_KHZ;
                 let heard = self.heard[c] & 0xFFFF;
+                // A clock is there in every pass, a passing disturbance not.
+                if b.kind == Kind::Clock && (heard < 2 || heard * 3 < self.room.passes * 2) {
+                    continue;
+                }
                 match out
                     .last_mut()
                     .filter(|_| last.is_some_and(|l| c - l <= GAP))
@@ -551,6 +594,31 @@ impl Survey {
         out.sort_by(|a, b| b.more_db.total_cmp(&a.more_db));
         out
     }
+}
+
+/// Clocks that converters for sound run on, in Hz: 256 times 48, 44.1 and
+/// 16 kHz with their halves and quarters.
+const SOUND_CLOCKS: [u32; 7] = [
+    12_288_000, 11_289_600, 6_144_000, 5_644_800, 4_096_000, 3_072_000, 2_822_400,
+];
+
+/// The sound clock on whose multiples the lines lie, if they do. A recorder
+/// has one, and so have phones, computers and radios.
+pub fn sound_clock(finds: &[Find]) -> Option<u32> {
+    // A channel is this wide to both sides, with a crystal's error.
+    const NEAR_HZ: u32 = 14_000;
+    let lines: Vec<u32> = finds
+        .iter()
+        .filter(|f| f.kind == Kind::Clock)
+        .map(|f| f.peak_khz * 1_000)
+        .collect();
+    SOUND_CLOCKS.into_iter().find(|clock| {
+        let off = |hz: &&u32| (**hz % clock).min(clock - **hz % clock) <= NEAR_HZ;
+        let hits = lines.iter().filter(off).count();
+        // As many as this would fall there by chance.
+        let chance = lines.len() as f32 * 2.0 * NEAR_HZ as f32 / *clock as f32;
+        hits >= 3 && hits as f32 >= 8.0 * chance
+    })
 }
 
 /// The receiver's own line is kept away from what is followed.
@@ -696,6 +764,8 @@ pub fn tracker(maker: &[(u16, Vec<u8>)], service: &[(u16, Vec<u8>)]) -> Option<T
 /// a radio microphone and a phone module that sends now and then.
 pub struct SimFlat {
     pub inside: bool,
+    /// It has a loop, and what is inside is an object with a recorder.
+    pub close: bool,
     center_hz: u64,
     t_us: u64,
     rng: u64,
@@ -705,6 +775,7 @@ impl Default for SimFlat {
     fn default() -> Self {
         Self {
             inside: false,
+            close: false,
             center_hz: 100_000_000,
             t_us: 0,
             rng: 0x9E37_79B9_7F4A_7C15,
@@ -726,6 +797,37 @@ impl SimFlat {
     }
 }
 
+impl SimFlat {
+    /// Lines of 2 kHz. The deck's own clock at 25 MHz is always there, the
+    /// recorder's at 12.288 MHz only beside the object.
+    fn beside_an_object(&mut self) -> Sweep {
+        const SPAN: u32 = 2_048_000;
+        const BINS: usize = 1024;
+        let mut db: Vec<f32> = (0..BINS).map(|_| -78.0 + 3.0 * self.random()).collect();
+        let low = self.center_hz as f64 - f64::from(SPAN) / 2.0;
+        let mut line = |hz: f64, peak: f32| {
+            let bin = ((hz - low) / f64::from(SPAN) * BINS as f64).round();
+            if (0.0..BINS as f64).contains(&bin) {
+                db[bin as usize] = peak;
+            }
+        };
+        for k in 1..4 {
+            line(25_000_000.0 * f64::from(k), -52.0);
+        }
+        if self.inside {
+            for k in 2..7 {
+                line(12_288_000.0 * f64::from(k), -60.0 - k as f32);
+            }
+        }
+        db[BINS / 2] = -30.0;
+        Sweep {
+            center_hz: self.center_hz,
+            span_hz: SPAN,
+            db,
+        }
+    }
+}
+
 impl SpectrumSource for SimFlat {
     fn origin(&self) -> Origin {
         Origin::Simulated
@@ -744,10 +846,18 @@ impl SpectrumSource for SimFlat {
         self.center_hz
     }
 
+    fn listen_closely(&mut self, on: bool) -> Result<(), String> {
+        self.close = on;
+        Ok(())
+    }
+
     fn sweep(&mut self, dt_us: u64) -> Option<Sweep> {
         const SPAN: u32 = 2_048_000;
         const BINS: usize = 512;
         self.t_us += dt_us;
+        if self.close {
+            return Some(self.beside_an_object());
+        }
         let mut db: Vec<f32> = (0..BINS).map(|_| -70.0 + 4.0 * self.random()).collect();
         let t = self.t_us as f32 / 1e6;
         let middle = self.center_hz as f32 / 1e3;
@@ -926,6 +1036,48 @@ mod tests {
             let deaf = s.before.db.iter().filter(|d| !d.is_finite()).count();
             assert_eq!(deaf, 0, "{range:?}");
         }
+    }
+
+    #[test]
+    fn a_recorder_in_an_object_is_told_by_its_sound_clock() {
+        let mut s = Survey::new(Range::Object);
+        let mut flat = SimFlat::default();
+        flat.listen_closely(true).unwrap();
+        run(&mut s, &mut flat, Where::Before, 2);
+        run(&mut s, &mut flat, Where::Room, 1);
+        assert_eq!(s.found(), [], "one pass is no proof");
+        run(&mut s, &mut flat, Where::Room, 3);
+        let found = s.found();
+        assert_eq!(found.len(), 5, "{found:?}");
+        assert_eq!(sound_clock(&found), Some(12_288_000));
+        // The loop in the air again: only the deck's own clock.
+        flat.inside = false;
+        assert!(s.start(Where::Room));
+        while s.passes(Where::Room) < 4 {
+            s.poll(&mut flat, 16_000).unwrap();
+        }
+        assert_eq!(s.found(), []);
+    }
+
+    #[test]
+    fn lines_of_other_electronics_have_no_sound_clock() {
+        let find = |khz: u32| Find {
+            from_khz: khz - 10,
+            to_khz: khz + 10,
+            peak_khz: khz,
+            more_db: 20.0,
+            heard: 3,
+            kind: Kind::Clock,
+        };
+        let of = |all: &[u32]| sound_clock(&all.iter().map(|k| find(*k)).collect::<Vec<_>>());
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[24_570, 36_870]), None, "two may be chance");
+        assert_eq!(of(&[24_010, 48_010, 72_010]), None, "a 24 MHz crystal");
+        assert_eq!(of(&[25_010, 50_010, 75_010]), None);
+        assert_eq!(of(&[33_870, 45_150, 56_450]), Some(11_289_600));
+        // So many lines that some fall anywhere.
+        let many: Vec<u32> = (0..900).map(|k| 24_010 + k * 60).collect();
+        assert_eq!(of(&many), None);
     }
 
     #[test]

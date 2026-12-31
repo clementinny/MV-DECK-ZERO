@@ -1465,7 +1465,7 @@ fn bench_checklist_by_touch_and_pad_with_a_saved_report() {
     h.run_steps(2);
     let saved = h.state().bench.saved.clone().unwrap().unwrap();
     let text = std::fs::read_to_string(&saved).unwrap();
-    assert!(text.contains("1 pass · 1 fail · 0 skipped · 43 untested"));
+    assert!(text.contains("1 pass · 1 fail · 0 skipped · 44 untested"));
     assert!(text.contains("## B9 · Reboot · FAIL"));
     assert!(text.contains("MV-DECK ZERO doctor"));
     h.state_mut().live.stop();
@@ -3270,6 +3270,14 @@ fn every_control_in_every_state_has_an_explanation() {
             wait_for(&mut h, 20_000, |s| s.hidden.finds.len() > 1);
             check(&mut h, View::Hidden, &[]);
             check(&mut h, View::Hidden, &[hidden(Hc::Follow(0))]);
+            check(&mut h, View::Hidden, &[hidden(Hc::Tab(Tab::Objects))]);
+            check(&mut h, View::Hidden, &[hidden(Hc::Start(Where::Before))]);
+            wait_for(&mut h, 20_000, |s| {
+                s.hidden.survey.passes(Where::Before) > 1
+            });
+            check(&mut h, View::Hidden, &[hidden(Hc::Start(Where::Room))]);
+            wait_for(&mut h, 20_000, |s| s.hidden.clock.is_some());
+            check(&mut h, View::Hidden, &[]);
             check(&mut h, View::Hidden, &[hidden(Hc::Example(false))]);
         }
         {
@@ -5040,6 +5048,23 @@ fn hidden_devices_are_found_in_the_invented_flat_on_all_three_tabs() {
     h.get_by_label("Back to the list").click();
     h.run_steps(2);
     assert!(h.state().hidden.follow.is_none());
+
+    // A loop beside an object with an invented recorder in it.
+    h.get_by_label("Objects").click();
+    h.run_steps(2);
+    assert!(h.state().hidden.finds.is_empty(), "nothing is taken over");
+    on_screen(
+        &h,
+        "An experiment. No real recorder was tried yet, so do not rely on it.",
+    );
+    h.get_by_label("1 · Loop in the air").click();
+    wait_for(&mut h, 20_000, move |s| passes(s, Where::Before) >= 2);
+    h.get_by_label("2 · Loop at the object").click();
+    wait_for(&mut h, 20_000, move |s| passes(s, Where::Room) >= 3);
+    h.get_by_label("Stop").click();
+    h.run_steps(2);
+    assert_eq!(h.state().hidden.clock, Some(12_288_000));
+    assert_eq!(h.state().hidden.finds.len(), 5);
 
     h.get_by_label("Trackers").click();
     h.run_steps(2);

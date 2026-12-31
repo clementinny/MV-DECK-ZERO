@@ -49,6 +49,7 @@ pub fn show(ui: &mut Ui, area: Rect, h: &Hidden, c: &Camera, b: &Bluetooth) -> V
     let tabs = [
         (Tab::Lenses, tr("Lenses")),
         (Tab::Transmitters, tr("Transmitters")),
+        (Tab::Objects, tr("Objects")),
         (Tab::Trackers, tr("Trackers")),
     ];
     let mut u = ui.new_child(
@@ -58,7 +59,7 @@ pub fn show(ui: &mut Ui, area: Rect, h: &Hidden, c: &Camera, b: &Bluetooth) -> V
     );
     u.spacing_mut().item_spacing.x = 8.0;
     for (tab, name) in tabs {
-        if toggle(&mut u, name, h.tab == tab, vec2(170.0, TOUCH)).clicked() {
+        if toggle(&mut u, name, h.tab == tab, vec2(140.0, TOUCH)).clicked() {
             out.push(Action::Hidden(Cmd::Tab(tab)));
         }
     }
@@ -81,7 +82,7 @@ pub fn show(ui: &mut Ui, area: Rect, h: &Hidden, c: &Camera, b: &Bluetooth) -> V
     let below = Rect::from_min_max(pos2(area.left(), area.top() + TOUCH + 10.0), area.max);
     match h.tab {
         Tab::Lenses => lenses(ui, below, h, c, &mut out),
-        Tab::Transmitters => transmitters(ui, below, h, &mut out),
+        Tab::Transmitters | Tab::Objects => transmitters(ui, below, h, &mut out),
         Tab::Trackers => trackers(ui, below, h, b, &mut out),
     }
     out
@@ -170,6 +171,7 @@ fn meaning(f: &Find) -> &'static str {
         }
         Kind::Short => tr("Radio microphone, sensor or remote control"),
         Kind::Phone => tr("A phone, or a bug or GPS tracker with a SIM"),
+        Kind::Clock => tr("A clock inside: something in it is running"),
     }
 }
 
@@ -181,32 +183,57 @@ fn transmitters(ui: &mut Ui, area: Rect, h: &Hidden, out: &mut Vec<Action>) {
     let running = s.running();
     let mut y = a.top();
     let third = vec2((a.width() - 12.0) / 3.0, TOUCH);
-    for (k, r) in Range::ALL.into_iter().enumerate() {
-        let name = match r {
-            Range::All => tr("All"),
-            Range::Microphones => tr("Radio"),
-            Range::Phones => tr("SIM"),
-        };
-        let at = pos2(a.left() + k as f32 * (third.x + 6.0), y);
-        let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(at, third)));
-        if toggle(&mut u, name, s.range() == r, third).clicked() {
-            act(Cmd::Range(r));
+    let near = h.tab == Tab::Objects;
+    if near {
+        let text = tr("An experiment. No real recorder was tried yet, so do not rely on it.");
+        let n = paragraph(ui, pos2(a.left(), y), a.width(), text, 14.0, ORANGE);
+        let r = Rect::from_min_size(pos2(a.left(), y), vec2(a.width(), n));
+        widgets::announce(ui, r, "hidden-experiment", text);
+        y += n + 12.0;
+    } else {
+        for (k, r) in Range::ALL.into_iter().enumerate() {
+            let name = match r {
+                Range::All => tr("All"),
+                Range::Microphones => tr("Radio"),
+                Range::Phones => tr("SIM"),
+                Range::Object => tr("Objects"),
+            };
+            let at = pos2(a.left() + k as f32 * (third.x + 6.0), y);
+            let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(at, third)));
+            if toggle(&mut u, name, s.range() == r, third).clicked() {
+                act(Cmd::Range(r));
+            }
         }
+        y += TOUCH + 12.0;
     }
-    y += TOUCH + 12.0;
     let wide = |y: f32| Rect::from_min_size(pos2(a.left(), y), vec2(a.width(), TOUCH));
-    let steps = [
-        (
-            Where::Before,
-            tr("1 · Listen elsewhere"),
-            tr("Outside the building, at least 50 m away, for two passes."),
-        ),
-        (
-            Where::Room,
-            tr("2 · Listen in the room"),
-            tr("Phones in flight mode. The longer, the better: a SIM sends seldom."),
-        ),
-    ];
+    let steps = if near {
+        [
+            (
+                Where::Before,
+                tr("1 · Loop in the air"),
+                tr("At arm's length from the object. The deck stays where it is, for two passes."),
+            ),
+            (
+                Where::Room,
+                tr("2 · Loop at the object"),
+                tr("Lay the loop flat on it, for at least three passes. Then try its other sides."),
+            ),
+        ]
+    } else {
+        [
+            (
+                Where::Before,
+                tr("1 · Listen elsewhere"),
+                tr("Outside the building, at least 50 m away, for two passes."),
+            ),
+            (
+                Where::Room,
+                tr("2 · Listen in the room"),
+                tr("Phones in flight mode. The longer, the better: a SIM sends seldom."),
+            ),
+        ]
+    };
     for (at, name, text) in steps {
         let on = running == Some(at);
         let ready = at == Where::Before || s.passes(Where::Before) > 0;
@@ -251,7 +278,11 @@ fn transmitters(ui: &mut Ui, area: Rect, h: &Hidden, out: &mut Vec<Action>) {
     no_proof(
         ui,
         a,
-        tr("What only records sends nothing, and above 1.76 GHz the receiver is deaf."),
+        if near {
+            tr("A recorder that is switched off, shielded or a hand's width away is not heard.")
+        } else {
+            tr("What only records sends nothing, and above 1.76 GHz the receiver is deaf.")
+        },
     );
 
     let right = Rect::from_min_max(pos2(left.right() + 10.0, area.top()), area.max);
@@ -260,12 +291,19 @@ fn transmitters(ui: &mut Ui, area: Rect, h: &Hidden, out: &mut Vec<Action>) {
         follow(ui, b, f, out);
         return;
     }
-    eyebrow(ui, b.left_top(), tr("NEW IN THE ROOM"), MUTED);
+    let title = if near {
+        tr("FROM THE OBJECT")
+    } else {
+        tr("NEW IN THE ROOM")
+    };
+    eyebrow(ui, b.left_top(), title, MUTED);
     if h.finds.is_empty() {
-        let text = if s.passes(Where::Room) > 0 {
-            tr("Nothing new was heard so far.")
-        } else {
-            tr("First the deck learns what is normal around here. Then it shows only what is new in the room, or much stronger.")
+        let text = match (s.passes(Where::Room), near) {
+            (0, false) => tr("First the deck learns what is normal around here. Then it shows only what is new in the room, or much stronger."),
+            (0, true) => tr("For things that should have nothing running in them: a picture frame, a toy, a power strip, the underside of a table. Clocks and chargers always have. Put a small loop of coaxial cable on the RTL-SDR instead of its antenna."),
+            (_, false) => tr("Nothing new was heard so far."),
+            (1 | 2, true) => tr("Nothing yet. Keep the loop there for some more passes."),
+            (_, true) => tr("Nothing is heard from this side of the object."),
         };
         let at = b.left_top() + vec2(0.0, 28.0);
         let n = paragraph(ui, at, b.width(), text, 16.0, MUTED);
@@ -273,7 +311,23 @@ fn transmitters(ui: &mut Ui, area: Rect, h: &Hidden, out: &mut Vec<Action>) {
         widgets::announce(ui, r, "hidden-nothing", text);
         return;
     }
-    let list = Rect::from_min_max(b.min + vec2(0.0, 24.0), b.max);
+    let mut top = 24.0;
+    if near {
+        let text = match h.clock {
+            Some(hz) => crate::tf!(
+                "Something in it is running, on a clock of {} MHz as used for sound. Recorders have one, but so have phones, radios and computers. Open it only if it is yours.",
+                format!("{:.3}", f64::from(hz) / 1e6)
+            ),
+            None => tr("Something in it is running. Whether that is normal for this thing, only you can judge.").to_owned(),
+        };
+        let at = b.left_top() + vec2(0.0, top);
+        let color = if h.clock.is_some() { ORANGE } else { TEXT };
+        let n = paragraph(ui, at, b.width(), &text, 16.0, color);
+        let r = Rect::from_min_size(at, vec2(b.width(), n));
+        widgets::announce(ui, r, "hidden-verdict", &text);
+        top += n + 10.0;
+    }
+    let list = Rect::from_min_max(b.min + vec2(0.0, top), b.max);
     let mut u = ui.new_child(UiBuilder::new().max_rect(list));
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])

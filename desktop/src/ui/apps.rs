@@ -1210,6 +1210,12 @@ impl Shell {
             C::Tab(t) => {
                 self.leave_hidden();
                 self.hidden.tab = t;
+                let near = |r| r == mv_deck::hidden::Range::Object;
+                if near(self.hidden.survey.range()) != near(t.range()) {
+                    self.hidden.survey = Survey::new(t.range());
+                    self.hidden.finds.clear();
+                    self.hidden.clock = None;
+                }
             }
             C::Anew => self.hidden.look_anew(),
             C::Range(r) => {
@@ -1220,6 +1226,7 @@ impl Shell {
             C::Start(at) => {
                 if self.take_receiver() && self.hidden.survey.start(at) {
                     self.hidden.finds.clear();
+                    self.hidden.clock = None;
                 }
             }
             C::Follow(k) => {
@@ -1242,8 +1249,9 @@ impl Shell {
     /// compared. False with the reason on the page.
     fn take_receiver(&mut self) -> bool {
         self.hidden.trouble = None;
-        if self.hidden.flat.is_some() {
-            return true;
+        let near = self.hidden.tab == crate::hidden::Tab::Objects;
+        if let Some(f) = &mut self.hidden.flat {
+            return f.listen_closely(near).is_ok();
         }
         let real = |s: &Self| s.spectrum.source.origin() == mv_deck::hal::Origin::Hardware;
         if self.spectrum.resting || !real(self) {
@@ -1251,6 +1259,7 @@ impl Shell {
         }
         let result = match self.spectrum.receiver_error.take() {
             Some(e) => Err(e),
+            None if near => self.spectrum.source.listen_closely(true),
             None => self.spectrum.source.fix_gain(true),
         };
         match result {
@@ -1270,6 +1279,7 @@ impl Shell {
     fn leave_hidden(&mut self) {
         self.hidden.rest();
         if let Some(hz) = self.hidden.back_to.take() {
+            let _ = self.spectrum.source.listen_closely(false);
             let _ = self.spectrum.source.fix_gain(false);
             let _ = self.spectrum.source.tune(hz);
             self.spectrum.clear();
@@ -1291,7 +1301,7 @@ impl Shell {
                     self.hidden.look(p, self.camera.count);
                 }
             }
-            Tab::Transmitters => {
+            Tab::Transmitters | Tab::Objects => {
                 if self.hidden.listens() {
                     self.hidden.listen(self.spectrum.source.as_mut(), now);
                     if !self.hidden.listens() {

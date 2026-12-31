@@ -13,6 +13,9 @@ pub const RATE: u32 = 2_048_000;
 pub const BINS: usize = 512;
 /// FFTs averaged per sweep.
 pub const AVERAGE: usize = 16;
+/// The same when it listens closely: lines of 500 Hz, 16 ms for a sweep.
+pub const FINE_BINS: usize = 4096;
+pub const FINE_AVERAGE: usize = 8;
 
 /// Where IQ comes from: the receiver, or a test signal.
 pub trait IqReader: Send {
@@ -20,6 +23,10 @@ pub trait IqReader: Send {
     fn tune(&mut self, hz: u32) -> Result<(), String>;
     /// Hold the gain still, or return it to automatic.
     fn fix_gain(&mut self, _fixed: bool) -> Result<(), String> {
+        Err("this source has no gain to fix".into())
+    }
+    /// All the gain there is.
+    fn most_gain(&mut self) -> Result<(), String> {
         Err("this source has no gain to fix".into())
     }
 }
@@ -43,11 +50,18 @@ impl IqReader for mv_deck_sdr::RtlSdr {
         };
         self.set_gain(gain).map_err(|e| e.to_string())
     }
+
+    fn most_gain(&mut self) -> Result<(), String> {
+        let most = self.gains().into_iter().max();
+        let most = most.ok_or("the tuner lists no gains")?;
+        self.set_gain(Some(most)).map_err(|e| e.to_string())
+    }
 }
 
 enum Cmd {
     Tune(u32, Sender<Result<(), String>>),
     FixGain(bool, Sender<Result<(), String>>),
+    Closely(bool, Sender<Result<(), String>>),
 }
 
 pub struct ReceiverSpectrum {
@@ -127,6 +141,20 @@ fn run(
                 Ok(Cmd::FixGain(on, reply)) => {
                     let _ = reply.send(reader.fix_gain(on));
                 }
+                Ok(Cmd::Closely(on, reply)) => {
+                    let done = if on {
+                        reader.most_gain()
+                    } else {
+                        reader.fix_gain(false)
+                    };
+                    let (bins, average) = match on && done.is_ok() {
+                        true => (FINE_BINS, FINE_AVERAGE),
+                        false => (BINS, AVERAGE),
+                    };
+                    est = Estimator::new(bins);
+                    buf = vec![0u8; 2 * bins * average];
+                    let _ = reply.send(done);
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
             }
@@ -188,6 +216,19 @@ impl SpectrumSource for ReceiverSpectrum {
             .map_err(|_| "the receiver did not answer".to_owned())?
     }
 
+    fn listen_closely(&mut self, on: bool) -> Result<(), String> {
+        let (reply, answer) = channel();
+        self.cmd
+            .send(Cmd::Closely(on, reply))
+            .map_err(|_| "the receiver thread stopped".to_owned())?;
+        let done = answer
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "the receiver did not answer".to_owned())?;
+        // What is queued has the other number of lines.
+        while self.sweeps.try_recv().is_ok() {}
+        done
+    }
+
     fn center_hz(&self) -> u64 {
         self.center_hz
     }
@@ -227,6 +268,10 @@ mod tests {
                 self.t += 1;
             }
             Ok(buf.len())
+        }
+
+        fn most_gain(&mut self) -> Result<(), String> {
+            Ok(())
         }
 
         fn tune(&mut self, hz: u32) -> Result<(), String> {
@@ -282,6 +327,16 @@ mod tests {
         );
         assert!(s.error().is_none());
         assert!(s.fix_gain(true).is_err(), "the test tone has no gain");
+        assert!(s.listen_closely(true).is_ok());
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let fine = loop {
+            if let Some(w) = s.sweep(0) {
+                break w;
+            }
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(fine.db.len(), FINE_BINS);
     }
 
     #[test]

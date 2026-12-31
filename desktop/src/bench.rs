@@ -1,4 +1,4 @@
-//! The bench checklist from docs/firmware.md, B1 to B45, as a guided list.
+//! The bench checklist from docs/firmware.md, B1 to B46, as a guided list.
 //!
 //! The person decides every verdict. The app only shows evidence it has
 //! counted itself, and only from links opened on a real serial port: a
@@ -57,7 +57,7 @@ pub struct Check {
     pub evidence: Evidence,
 }
 
-pub const CHECKS: [Check; 45] = [
+pub const CHECKS: [Check; 46] = [
     Check {
         id: "B1",
         title: "RP2040 enumerates on Linux",
@@ -371,6 +371,13 @@ pub const CHECKS: [Check; 45] = [
         title: "Hidden devices",
         steps: "Only with devices of your own. After B42: solder the red LED and its resistor, open the Camera page and see that the LED stays dark, then open Hidden devices. In a dark room put an old phone with its back camera towards you on a shelf, beside a pair of glasses and a router that blinks. Look at it from 1, 2 and 3 m, straight and from 20 degrees aside. Then Transmitters: two passes outside, then go inside and press the key of a 433 MHz remote control now and then during three passes. Follow it with the deck. Repeat with a second phone that makes a call, on SIM. Last, Trackers with a tag of your own whose owner's phone is switched off for a day.",
         pass: "The phone's lens is ringed within ten seconds, the router is not. Note from how far and from which angle. The remote control is in the list at its own frequency, and its level rises on the way to it. Note whether the call was heard, and in how many passes. The tag is named with its kind.",
+        evidence: Evidence::None,
+    },
+    Check {
+        id: "B46",
+        title: "A loop beside a recorder",
+        steps: "Before you rely on the tab Objects. Make the loop: a piece of thin coaxial cable with an SMA plug, its end bent to a ring of about 2 cm, the core soldered to the shield where the ring closes, and the shield cut open for 2 mm opposite. Put it on the RTL-SDR in place of the antenna. Keep the deck one metre away and move only the loop. First a phone of your own that records sound, then a voice recorder or a cheap SD recorder: loop in the air for two passes, then on the thing for three. Do it with the thing recording, idle and off. Then a book, a wooden box and a charger. Last the recorder inside a closed box, at 2, 5, 10 and 20 cm.",
+        pass: "Lines appear while it records and are gone when it is off, three times out of three. The book and the box stay empty three times out of three. Note the frequencies, the clock that is named and the farthest distance. If the recorder is not heard at 2 cm the tab is taken out again.",
         evidence: Evidence::None,
     },
 ];
@@ -692,13 +699,13 @@ mod tests {
         assert_eq!(again.entries[6].evidence, ["/dev/ttyS6 · CRC 0   odd"]);
         assert_eq!(again.entries[6].verdict, Verdict::Pass);
         assert_eq!(again.entries[1].verdict, Verdict::Fail);
-        assert_eq!(again.count(Verdict::Untested), 43);
+        assert_eq!(again.count(Verdict::Untested), 44);
         // Back to untested drops the line.
         let mut b = again;
         b.selected = 1;
         b.mark(Verdict::Untested, vec!["ignored".into()], 1)
             .unwrap();
-        assert_eq!(Bench::open(file).count(Verdict::Untested), 44);
+        assert_eq!(Bench::open(file).count(Verdict::Untested), 45);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -716,7 +723,7 @@ mod tests {
         for c in &CHECKS {
             assert!(r.contains(&format!("## {} · {}", c.id, c.title)));
         }
-        assert!(r.contains("0 pass · 0 fail · 1 skipped · 44 untested"));
+        assert!(r.contains("0 pass · 0 fail · 1 skipped · 45 untested"));
         assert!(r.contains("## B10 · Distance · SKIPPED"));
         assert!(r.contains("- no target yet"));
         assert!(r.contains("OK    system     test host"));
