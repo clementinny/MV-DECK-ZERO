@@ -877,6 +877,9 @@ impl Shell {
         let panel = std::iter::once(&mut self.live)
             .chain(&mut self.extra)
             .find(|l| ContactSound::panel(l));
+        // The guard needs the same loudspeaker, and is more urgent.
+        let siren = self.moves.siren(Instant::now());
+        let (ready, on) = (ready || siren.is_some(), siren.unwrap_or(on));
         self.contact.update(panel, ready, on);
         if ready {
             // The ear notices a late tone, so readings are taken in often.
@@ -1067,6 +1070,10 @@ impl Shell {
             captures: self.probe.captures,
             memories: self.probe.memories,
             hidden: self.hidden.found,
+            hand: {
+                let m = &self.moves;
+                [m.lifted, m.put_down, m.shaken, m.fell]
+            },
             chip: self.probe.chip.is_some() || self.probe.debug.is_some(),
             halted: self
                 .probe
@@ -1099,6 +1106,8 @@ impl Shell {
         let battery_low = matches!(self.power.state(), Low | Countdown { .. } | Shutdown);
         let now = crate::lights::Now {
             alarm: self.links().any(crate::haptics::tripped),
+            guard: self.moves.guard.loud(),
+            torch: self.moves.torch_shines(Instant::now()),
             receiver: self.spectrum.source.origin() == mv_deck::hal::Origin::Hardware
                 && !self.spectrum.resting
                 || self.fm.on() && self.fm.uses_receiver()
@@ -1331,7 +1340,12 @@ impl Shell {
             || self.onair.player.is_some()
             || self.updates.busy()
             || self.probe.reading_part().is_some();
-        let Some(effect) = self.haptics.effect(now, press, alarm, quiet) else {
+        let gesture = self
+            .moves
+            .buzz
+            .take()
+            .filter(|_| !quiet || self.moves.guard.on());
+        let Some(effect) = self.haptics.effect(now, press, alarm, quiet).or(gesture) else {
             return;
         };
         let strength = self.prefs.settings.vibration;
@@ -1342,7 +1356,172 @@ impl Shell {
             Some(i) => &mut self.extra[i],
             None => &mut self.live,
         };
-        link.vibrate(effect, strength);
+        if link.vibrate(effect, strength) {
+            // The motor is no hand that picks the deck up.
+            let rests_us = if effect == mv_deck::protocol::haptic::CLICK {
+                400_000
+            } else {
+                1_200_000
+            };
+            for l in std::iter::once(&mut self.live).chain(&mut self.extra) {
+                let until = l.now_us() + rests_us;
+                l.devices.motion.handling.hush(until);
+            }
+        }
+    }
+
+    pub fn moves_command(&mut self, c: crate::model::MovesCommand) {
+        use crate::model::MovesCommand as C;
+        let r = &mut self.prefs.settings.reactions;
+        match c {
+            C::Lift(on) => r.lift = on,
+            C::Face(on) => r.face = on,
+            C::Fall(on) => r.fall = on,
+            C::Shake(s) => {
+                r.shake = s;
+                self.moves.torch = None;
+            }
+            C::Try(g) => return self.react(g, Instant::now(), true),
+            C::Guard(true) => {
+                self.moves.guard.start(Instant::now());
+                self.moves.torch = None;
+                self.moves.behind_pin = self.lock.is_set();
+                return self.lock.now();
+            }
+            C::Guard(false) => return self.moves.guard.stop(),
+        }
+        self.save_settings();
+    }
+
+    /// Do what is chosen for this gesture. `tried` on the page, where it
+    /// happens even if it is switched off.
+    fn react(&mut self, g: mv_deck::handling::Gesture, now: Instant, tried: bool) {
+        use crate::moves::Shake;
+        use mv_deck::handling::Gesture as G;
+        use mv_deck::protocol::haptic;
+        let r = self.prefs.settings.reactions;
+        let m = &mut self.moves;
+        m.last = Some((g, now));
+        match g {
+            G::PickedUp if r.lift || tried => {
+                m.lifted += 1;
+                m.buzz = Some(haptic::CLICK);
+                self.dust.1 = self.dust.1.max(self.clock_s);
+            }
+            G::PutDown if r.lift || tried => {
+                m.put_down += 1;
+                m.buzz = Some(haptic::CLICK);
+            }
+            G::FaceDown if r.face || tried => {
+                if self.something_is_on() {
+                    self.app
+                        .notify(tr("An output is on, so the screen stays on."));
+                } else {
+                    self.screen.off_now(self.clock_s);
+                }
+            }
+            G::FaceUp if r.face => self.dust.1 = self.clock_s,
+            G::Fell if r.fall || tried => {
+                m.fell += 1;
+                m.buzz = Some(haptic::WARNING);
+                self.app.notify(tr(
+                    "The deck fell. Look at the battery before you charge it: no dent, no smell, not warm.",
+                ));
+            }
+            G::Shaken => {
+                m.shaken += u64::from(r.shake != Shake::Nothing);
+                if r.shake != Shake::Nothing {
+                    m.buzz = Some(haptic::CLICK);
+                }
+                self.shake(r.shake, now);
+            }
+            _ => {}
+        }
+    }
+
+    fn shake(&mut self, what: crate::moves::Shake, now: Instant) {
+        use crate::moves::Shake;
+        use mv_deck::protocol::lights::effect;
+        match what {
+            Shake::Nothing => {}
+            Shake::Torch => {
+                let shines = self.moves.torch_shines(now);
+                self.moves.torch = (!shines).then_some(now);
+            }
+            Shake::Moment => {
+                let origin = if self.live.source.is_hardware() {
+                    mv_deck::hal::Origin::Hardware
+                } else {
+                    mv_deck::hal::Origin::Simulated
+                };
+                let at = self.timeline_data().1;
+                self.app.notify(if self.events.catcher.mark(at, origin) {
+                    tr("This moment is being saved, with what follows.")
+                } else {
+                    tr("Another event is being saved. Try again in a few seconds.")
+                });
+            }
+            Shake::Lights => {
+                let w = &mut self.prefs.settings.lights;
+                w.effect = w.effect % (effect::BLINK - 1) + 1;
+                self.save_settings();
+            }
+            Shake::Radio => {
+                let volume = self.moves.silenced.take().unwrap_or_else(|| {
+                    self.moves.silenced = Some(self.fm.volume);
+                    0
+                });
+                self.fm.volume = volume;
+                if let Some(r) = &self.fm.radio {
+                    r.volume(volume);
+                }
+            }
+        }
+    }
+
+    /// Feel what a hand does with the deck. `now` in s, as the screen counts.
+    pub(super) fn moves_frame(&mut self, ctx: &egui::Context, now: f64) {
+        use mv_deck::handling::Gesture;
+        self.clock_s = now;
+        let t = Instant::now();
+        let here = self.app.view == crate::model::View::Moves;
+        let upright = self.prefs.settings.tilt.up;
+        let mut felt = Vec::new();
+        for l in std::iter::once(&mut self.live).chain(&mut self.extra) {
+            // The simulated deck moves by itself all day.
+            let counts = l.running() && (l.source.is_hardware() || here);
+            let h = &mut l.devices.motion.handling;
+            h.upright = upright;
+            while let Some(g) = h.take() {
+                if counts {
+                    felt.push(g);
+                }
+            }
+        }
+        for g in felt {
+            if !self.moves.guard.on() {
+                self.react(g, t, false);
+            } else if g != Gesture::PutDown {
+                self.moves.last = Some((g, t));
+                self.moves.guard.disturb(t, crate::bench::unix_now());
+            }
+        }
+        if self.moves.behind_pin && !self.lock.locked() {
+            // The PIN was typed.
+            self.moves.behind_pin = false;
+            self.moves.guard.stop();
+        }
+        if self.moves.guard.step(t) {
+            self.moves.buzz = Some(mv_deck::protocol::haptic::WARNING);
+            self.dust.1 = now;
+        }
+        if self.moves.guard.on() {
+            let ms = if self.moves.guard.loud() { 50 } else { 250 };
+            ctx.request_repaint_after(Duration::from_millis(ms));
+        }
+        if self.moves.torch.is_some() && !self.moves.torch_shines(t) {
+            self.moves.torch = None;
+        }
     }
 
     /// Let the screen rest and wake. `now` in s. True while the person sees

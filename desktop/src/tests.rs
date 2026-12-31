@@ -1465,7 +1465,7 @@ fn bench_checklist_by_touch_and_pad_with_a_saved_report() {
     h.run_steps(2);
     let saved = h.state().bench.saved.clone().unwrap().unwrap();
     let text = std::fs::read_to_string(&saved).unwrap();
-    assert!(text.contains("1 pass · 1 fail · 0 skipped · 44 untested"));
+    assert!(text.contains("1 pass · 1 fail · 0 skipped · 45 untested"));
     assert!(text.contains("## B9 · Reboot · FAIL"));
     assert!(text.contains("MV-DECK ZERO doctor"));
     h.state_mut().live.stop();
@@ -3258,6 +3258,14 @@ fn every_control_in_every_state_has_an_explanation() {
             use crate::model::HiddenCommand as Hc;
             use mv_deck::hidden::Where;
             let hidden = Action::Hidden;
+            check(&mut h, View::Moves, &[]);
+            check(
+                &mut h,
+                View::Moves,
+                &[Action::Moves(crate::model::MovesCommand::Guard(true))],
+            );
+            h.state_mut()
+                .moves_command(crate::model::MovesCommand::Guard(false));
             check(&mut h, View::Hidden, &[]);
             check(&mut h, View::Hidden, &[hidden(Hc::Tab(Tab::Trackers))]);
             check(&mut h, View::Hidden, &[hidden(Hc::Example(true))]);
@@ -5090,4 +5098,74 @@ fn without_a_receiver_the_search_for_transmitters_says_why() {
     let s = h.state();
     assert!(s.hidden.trouble.is_some() && !s.hidden.listens());
     assert!(s.spectrum.receiver_error.is_none(), "said here, not there");
+}
+
+#[test]
+fn gestures_light_buzz_wake_and_lamp() {
+    use crate::model::MovesCommand as Mc;
+    use crate::moves::Shake;
+    use mv_deck::handling::Gesture;
+    let mut h = harness();
+    h.state_mut().app.apply(Action::Show(View::Moves));
+    h.run_steps(2);
+    let press = |h: &mut Harness<'_, Shell>, label: &str| {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+    };
+    press(&mut h, "Try: picked up");
+    assert_eq!(h.state().moves.lifted, 1);
+    assert!(h.state().moves.buzz.is_none(), "handed to the motor");
+    press(&mut h, "Torch");
+    press(&mut h, "Try: shaken");
+    assert_eq!(h.state().lights.reason, Some(crate::lights::Reason::Torch));
+    press(&mut h, "Try: shaken");
+    assert_eq!(h.state().lights.reason, None);
+    press(&mut h, "Radio silent");
+    let volume = h.state().fm.volume;
+    press(&mut h, "Try: shaken");
+    assert_eq!(h.state().fm.volume, 0);
+    press(&mut h, "Try: shaken");
+    assert_eq!(h.state().fm.volume, volume);
+    press(&mut h, "Save the moment");
+    press(&mut h, "Try: shaken");
+    assert!(h.state().events.catcher.waiting().is_some());
+    press(&mut h, "Try: dropped");
+    let said = h.state().app.notice.as_ref().map(|n| n.text.clone());
+    assert!(said.is_some_and(|t| t.starts_with("The deck fell")));
+    // On its face it goes dark, and a touch brings it back.
+    h.state_mut().moves_command(Mc::Try(Gesture::FaceDown));
+    h.run_steps(2);
+    assert_eq!(h.state().screen.stage, crate::screen::Stage::Off);
+    // Switched off, a gesture does nothing.
+    h.state_mut().moves_command(Mc::Shake(Shake::Nothing));
+    let shaken = h.state().moves.shaken;
+    h.state_mut().moves_command(Mc::Try(Gesture::Shaken));
+    assert_eq!(h.state().moves.shaken, shaken);
+}
+
+#[test]
+fn the_simulated_deck_is_felt_on_its_page_only_and_the_guard_with_a_pin_locks() {
+    let mut h = harness();
+    h.state_mut().live.start();
+    h.state_mut().app.apply(Action::Show(View::Moves));
+    use mv_deck::handling::Place;
+    wait_for(&mut h, 30_000, |s| {
+        s.live.devices.motion.handling.place() == Place::Lying
+    });
+    h.state_mut().app.apply(Action::Show(View::Home));
+    let before = h.state().moves.lifted;
+    wait_for(&mut h, 30_000, |s| {
+        s.live.devices.motion.handling.place() == Place::Moving
+    });
+    h.run_steps(3);
+    assert_eq!(h.state().moves.lifted, before, "elsewhere it is not felt");
+    // Without a PIN the page ends the guard.
+    h.state_mut().app.apply(Action::Show(View::Moves));
+    h.run_steps(2);
+    h.get_by_label("Guard the deck").click();
+    h.run_steps(2);
+    assert!(h.state().moves.guard.on() && !h.state().lock.locked());
+    h.get_by_label("End the guard").click();
+    h.run_steps(2);
+    assert!(!h.state().moves.guard.on());
 }

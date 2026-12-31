@@ -47,6 +47,8 @@ fn why(r: Reason) -> &'static str {
         Reason::Receiver => tr("Dark while the SDR receiver runs: they would disturb it."),
         Reason::Battery => tr("Dark: the battery is low."),
         Reason::Rest => tr("Dark, like the screen."),
+        Reason::Guard => tr("Red and blinking: somebody moves the guarded deck."),
+        Reason::Torch => tr("A lamp, because the deck was shaken. Shake it again to end it."),
     }
 }
 
@@ -207,7 +209,8 @@ pub fn show(
     let a = widgets::card(ui, left);
     let (word, color) = match (there, l.reason) {
         (false, _) => (tr("NO CONTROLLER"), FAINT),
-        (_, Some(Reason::Alarm)) => (tr("ALARM"), ORANGE),
+        (_, Some(Reason::Alarm | Reason::Guard)) => (tr("ALARM"), ORANGE),
+        (_, Some(Reason::Torch)) => (tr("LAMP"), MINT),
         (_, Some(_)) => (tr("PAUSED"), AMBER),
         _ if l.shown.effect == effect::OFF => (tr("OFF"), FAINT),
         _ => (tr("ON"), MINT),

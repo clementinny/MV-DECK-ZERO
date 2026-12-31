@@ -56,6 +56,8 @@ pub struct Settings {
     pub screen_off_after: u16,
     /// How strong the deck shakes at a press; 0 for not at all.
     pub vibration: u8,
+    /// What the deck does when it is picked up, shaken and so on.
+    pub reactions: crate::moves::Reactions,
     /// Quarter turns of the camera's picture, as the camera is mounted.
     pub camera_turn: u8,
     /// The running lights.
@@ -96,6 +98,7 @@ impl Default for Settings {
             screen_darker_after: 5,
             screen_off_after: 0,
             vibration: mv_deck::protocol::haptic::MEDIUM,
+            reactions: Default::default(),
             camera_turn: 0,
             lights: Default::default(),
             light_patterns: crate::cues::ALL,
@@ -292,6 +295,12 @@ impl Settings {
                     .filter(|v| crate::haptics::STRENGTHS.contains(v))
                     .map(|v| s.vibration = v)
                     .is_some(),
+                "react_lift" => on_off(value).map(|v| s.reactions.lift = v).is_some(),
+                "react_face_down" => on_off(value).map(|v| s.reactions.face = v).is_some(),
+                "react_fall" => on_off(value).map(|v| s.reactions.fall = v).is_some(),
+                "react_shake" => crate::moves::Shake::from_key(value)
+                    .map(|v| s.reactions.shake = v)
+                    .is_some(),
                 "save_battery" => on_off(value).map(|v| s.save_battery = v).is_some(),
                 "battery_packs" => value
                     .parse()
@@ -343,6 +352,11 @@ impl Settings {
         let _ = writeln!(t, "screen_darker_after = {}", self.screen_darker_after);
         let _ = writeln!(t, "screen_off_after = {}", self.screen_off_after);
         let _ = writeln!(t, "vibration = {}", self.vibration);
+        let r = self.reactions;
+        let _ = writeln!(t, "react_lift = {}", word(r.lift));
+        let _ = writeln!(t, "react_face_down = {}", word(r.face));
+        let _ = writeln!(t, "react_fall = {}", word(r.fall));
+        let _ = writeln!(t, "react_shake = {}", r.shake.key());
         let _ = writeln!(t, "camera_turn = {}", self.camera_turn);
         let _ = writeln!(t, "light_patterns = {}", self.light_patterns);
         let l = self.lights;
@@ -456,6 +470,12 @@ mod tests {
             screen_darker_after: 0,
             screen_off_after: 60,
             vibration: 0,
+            reactions: crate::moves::Reactions {
+                lift: false,
+                face: true,
+                fall: false,
+                shake: crate::moves::Shake::Moment,
+            },
             camera_turn: 3,
             light_patterns: 1,
             lights: mv_deck::protocol::lights::Wish {

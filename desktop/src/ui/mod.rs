@@ -32,6 +32,7 @@ mod logic;
 pub mod meter;
 pub mod meter_cal;
 pub mod modules;
+mod moves;
 pub mod onair;
 pub mod plate;
 pub mod radio;
@@ -113,6 +114,9 @@ pub struct Shell {
     pub screen: crate::screen::Screen,
     pub camera: crate::camera::Camera,
     pub hidden: crate::hidden::Hidden,
+    pub moves: crate::moves::Moves,
+    /// The time of this frame, s, as `dust` counts it.
+    clock_s: f64,
     pub probe: crate::probe::Probe,
     pub lights: crate::lights::Lights,
     cues: crate::cues::Cues,
@@ -203,6 +207,8 @@ impl Shell {
             screen: Default::default(),
             camera: Default::default(),
             hidden: Default::default(),
+            moves: Default::default(),
+            clock_s: 0.0,
             probe: Default::default(),
             lights: Default::default(),
             cues: Default::default(),
@@ -317,6 +323,7 @@ impl Shell {
             Effect::Screen(c) => self.screen_command(c),
             Effect::Camera(c) => self.camera_command(c),
             Effect::Hidden(c) => self.hidden_command(c),
+            Effect::Moves(c) => self.moves_command(c),
             Effect::Probe(c) => self.probe_command(c),
             Effect::Lights(c) => self.lights_command(c),
             Effect::Wifi(c) => match c {
@@ -968,6 +975,7 @@ impl Shell {
         if ctx.input(|i| !i.events.is_empty()) {
             self.dust.1 = now;
         }
+        self.moves_frame(&ctx, now);
         // The touch or key that wakes the screen does nothing else.
         let unseen = self.screen_frame(&ctx, now);
         self.lights_frame(now);
@@ -1043,7 +1051,12 @@ impl Shell {
             // are enough to show values and the stale transition.
             let ms = match self.app.view {
                 _ if self.links().any(Live::urgent) => 50,
-                View::Live | View::Supply | View::Sensors | View::Meter | View::Tilt => 50,
+                View::Live
+                | View::Supply
+                | View::Sensors
+                | View::Meter
+                | View::Tilt
+                | View::Moves => 50,
                 View::Can
                 | View::Radio
                 | View::Timeline
@@ -1374,6 +1387,14 @@ impl Shell {
             ),
             View::Wifi => wifi::show(ui, content, &self.wifi),
             View::Camera => camera::show(ui, content, &self.camera),
+            View::Moves => moves::show(
+                ui,
+                content,
+                self.link_for(mv_deck::protocol::capability::MOTION),
+                &self.moves,
+                &self.prefs.settings,
+                self.lock.is_set(),
+            ),
             View::Hidden => hidden::show(ui, content, &self.hidden, &self.camera, &self.bluetooth),
             View::Logic => logic::show(ui, content, &self.probe),
             View::Flash => flash::show(ui, content, &self.probe),
@@ -2020,6 +2041,11 @@ impl Shell {
                 }
                 View::Logic | View::Flash | View::Debug => {
                     let (word, color) = logic::word(&self.probe);
+                    st(word, color, None)
+                }
+                View::Moves => {
+                    let link = self.link_for(capability::MOTION);
+                    let (word, color) = moves::word(link, &self.moves);
                     st(word, color, None)
                 }
                 View::Hidden => {

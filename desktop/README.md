@@ -81,6 +81,7 @@ The controls are found in the accessibility tree of the last frame and the texts
 | Calibrations | From the launcher. A diary that fills itself when you calibrate in Multimeter or Settings: date, reference, what you compared with, and how far off the reading was just before. That is the drift since the last time, drawn over the years. After a year an entry is marked. Write the name of your trusted instrument once. The book is `calibration-book.csv` beside the settings; it is only ever added to and changes no reading |
 | Camera | From the launcher. The live picture of a USB camera, enlarged up to 6 times by key or dial, turned, held still, or saved as a photo |
 | Hidden devices | From the launcher. For a room that you rent or your own car: lenses that shine back at the camera's blinking lamp, transmitters that are new compared with another place, and Bluetooth trackers |
+| Moves | From the launcher. What the deck does when it is picked up, put down, laid on its face, shaken or dropped, each with a key to try it, and the guard |
 | Logic | From the launcher. Captures eight lines of a circuit and says what was said on them; the dial goes closer, a drag moves, Space captures |
 | Flash | From the launcher. Looks for an SPI flash chip on the clip, reads its memory twice, compares, and saves it |
 | Debug | From the launcher. Halts and steps a Cortex-M processor, shows its registers and memory, and saves its program; the dial moves through the memory |
@@ -262,6 +263,18 @@ It sends nothing, joins no network, and keeps nothing after the page is left beh
 
 ![Hidden devices: the experiment with a loop beside an object, with an invented recorder in it](screenshots/hidden-objects-1024x600.png)
 
+**Moves** decides how the deck answers a hand. The motion sensor of Tilt feels all of it.
+
+- **Picked up:** a light runs up the sides, the motor clicks and the screen wakes. **Put down**, the light runs back.
+- **On its face:** screen and lights go out until it is turned up again, but not while an output is on.
+- **Dropped:** two buzzes, white flashes, and a reminder to look at the battery before charging it.
+- **Shaken:** one of four things, or nothing. A torch of all 48 lights for five minutes at most, the seconds around the moment saved to a file, the next effect of the lights, or a silent radio.
+- **Guard:** for a deck left on a table. Ten seconds after it is switched on it watches. Moved, it buzzes; 8 s later it blinks red and sounds for a minute. With a PIN the screen is locked meanwhile, and the PIN ends the guard. It is an alarm, not a lock: it cannot keep anybody from walking off with the deck.
+
+The simulated deck moves by itself, so it is felt on this page only.
+
+![Moves: what each gesture does, and the guard. Simulated movement.](screenshots/moves-1024x600.png)
+
 **Logic**, **Flash** and **Debug** use the probe board behind the sockets PROBE and FLASH. Without it, *Show an example* works with an invented circuit and chip. The board is held only while one of these pages is open; leaving them takes the target supply away and lets a halted processor run on.
 
 - **Logic** connects to circuits of 1.8 to 5 V, **never to anything joined to the mains**: its ground is the deck's. Connect GND, then VT, then the lines.
@@ -406,6 +419,7 @@ According to the [FriendlyELEC wiki](https://wiki.friendlyelec.com/wiki/index.ph
 | `src/neon.rs` | The neon look: the colours exchanged just before they are drawn |
 | `src/onair.rs` | Sound for the FM transmitter: WAV, ffmpeg and the microphone |
 | `src/clock.rs` | Comparing and setting the deck's clock; the start-up program is [`../rust/clock.rs`](../rust/clock.rs) |
+| `src/moves.rs` | What the deck does when it is moved, and the guard; the gestures are told apart in [`../rust/handling.rs`](../rust/handling.rs) |
 | `src/hidden.rs` | What is kept while a room is looked through; the search is in [`../rust/hidden.rs`](../rust/hidden.rs) |
 | `src/surface.rs` | The infrared thermometer; the correction for the surface is in [`../rust/surface.rs`](../rust/surface.rs) |
 | `src/cpu.rs` | The processor's top speed on the deck while the battery is low |

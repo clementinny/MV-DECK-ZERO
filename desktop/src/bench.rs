@@ -1,4 +1,4 @@
-//! The bench checklist from docs/firmware.md, B1 to B46, as a guided list.
+//! The bench checklist from docs/firmware.md, B1 to B47, as a guided list.
 //!
 //! The person decides every verdict. The app only shows evidence it has
 //! counted itself, and only from links opened on a real serial port: a
@@ -57,7 +57,7 @@ pub struct Check {
     pub evidence: Evidence,
 }
 
-pub const CHECKS: [Check; 46] = [
+pub const CHECKS: [Check; 47] = [
     Check {
         id: "B1",
         title: "RP2040 enumerates on Linux",
@@ -380,6 +380,13 @@ pub const CHECKS: [Check; 46] = [
         pass: "Lines appear while it records and are gone when it is off, three times out of three. The book and the box stay empty three times out of three. Note the frequencies, the clock that is named and the farthest distance. If the recorder is not heard at 2 cm the tab is taken out again.",
         evidence: Evidence::None,
     },
+    Check {
+        id: "B47",
+        title: "In the hand",
+        steps: "After B25 and B39, with the deck closed. Set level in Tilt with the deck on its back. Ten times each: pick it up from a table and put it down, lay it on its face and turn it back, shake it. Drop it from 30 cm onto a thick cushion, five times. Then what should do nothing: type for a minute, knock on the table, turn the dial, walk with it for five minutes, and one hour on a table while the lights and the motor work. Last the guard: with a PIN, and moved by somebody else.",
+        pass: "At least nine of ten are noticed, each within a second, and nothing in the second list is. The motor never sets off a gesture. Every fall is noticed. The guard buzzes at once, sounds after 8 s and ends with the PIN. Note what was missed, and how hard it had to be shaken.",
+        evidence: Evidence::Sensor,
+    },
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -699,13 +706,13 @@ mod tests {
         assert_eq!(again.entries[6].evidence, ["/dev/ttyS6 · CRC 0   odd"]);
         assert_eq!(again.entries[6].verdict, Verdict::Pass);
         assert_eq!(again.entries[1].verdict, Verdict::Fail);
-        assert_eq!(again.count(Verdict::Untested), 44);
+        assert_eq!(again.count(Verdict::Untested), 45);
         // Back to untested drops the line.
         let mut b = again;
         b.selected = 1;
         b.mark(Verdict::Untested, vec!["ignored".into()], 1)
             .unwrap();
-        assert_eq!(Bench::open(file).count(Verdict::Untested), 45);
+        assert_eq!(Bench::open(file).count(Verdict::Untested), 46);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -723,7 +730,7 @@ mod tests {
         for c in &CHECKS {
             assert!(r.contains(&format!("## {} · {}", c.id, c.title)));
         }
-        assert!(r.contains("0 pass · 0 fail · 1 skipped · 45 untested"));
+        assert!(r.contains("0 pass · 0 fail · 1 skipped · 46 untested"));
         assert!(r.contains("## B10 · Distance · SKIPPED"));
         assert!(r.contains("- no target yet"));
         assert!(r.contains("OK    system     test host"));

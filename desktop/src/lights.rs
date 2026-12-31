@@ -25,12 +25,18 @@ pub enum Reason {
     Battery,
     /// The screen is dark as well.
     Rest,
+    /// Somebody moves the guarded deck.
+    Guard,
+    /// Shaken into a lamp.
+    Torch,
 }
 
 /// The state of the deck that matters here.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Now {
     pub alarm: bool,
+    pub guard: bool,
+    pub torch: bool,
     /// The receiver runs, or the camera looks for a small reflection.
     pub receiver: bool,
     pub battery_low: bool,
@@ -46,19 +52,29 @@ pub fn wanted(chosen: Wish, now: Now) -> (Wish, Option<Reason>) {
         effect: effect::OFF,
         ..chosen
     };
-    if chosen.effect == effect::OFF && !now.patterns {
+    let alarm = Wish {
+        effect: effect::BLINK,
+        colour: colour::RED,
+        brightness: chosen.brightness.max(40),
+        speed: 4,
+    };
+    if now.guard {
+        (alarm, Some(Reason::Guard))
+    } else if now.torch && !now.battery_low && !now.alarm {
+        let lamp = Wish {
+            effect: effect::STEADY,
+            colour: colour::WHITE,
+            brightness: 100,
+            ..chosen
+        };
+        (lamp, Some(Reason::Torch))
+    } else if chosen.effect == effect::OFF && !now.patterns {
         (chosen, None)
     } else if now.battery_low {
         (off, Some(Reason::Battery))
     } else if now.receiver {
         (off, Some(Reason::Receiver))
     } else if now.alarm {
-        let alarm = Wish {
-            effect: effect::BLINK,
-            colour: colour::RED,
-            brightness: chosen.brightness.max(40),
-            speed: 4,
-        };
         (alarm, Some(Reason::Alarm))
     } else if now.dark {
         (off, Some(Reason::Rest))
@@ -248,6 +264,8 @@ mod tests {
     #[test]
     fn they_go_dark_for_the_battery_and_the_receiver() {
         let all = Now {
+            guard: false,
+            torch: true,
             alarm: true,
             receiver: true,
             battery_low: true,
@@ -273,6 +291,16 @@ mod tests {
         assert_eq!(why, Some(Reason::Alarm));
         let now = Now {
             alarm: false,
+            ..now
+        };
+        // The lamp shines on a dark deck, and only the guard is louder.
+        let (w, why) = wanted(Wish::default(), now);
+        assert_eq!((w.effect, w.colour), (effect::STEADY, colour::WHITE));
+        assert_eq!(why, Some(Reason::Torch));
+        let (w, why) = wanted(run(), Now { guard: true, ..all });
+        assert_eq!((w.colour, why), (colour::RED, Some(Reason::Guard)));
+        let now = Now {
+            torch: false,
             ..now
         };
         assert_eq!(wanted(run(), now).1, Some(Reason::Rest));

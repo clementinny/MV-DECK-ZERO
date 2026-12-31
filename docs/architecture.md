@@ -172,6 +172,7 @@ M1 to M14 are done; [software-status.md](software-status.md) has the evidence. W
 | **M23** | **Battery and power**: battery voltage and current, the safe shutdown, the time left, the limits for the battery (B32) and the state of charging (B36) are written, and so are letting unused parts rest and the screen's brightness and rest (B38) | HW-18, HW-23 |
 | **M24** | **RF bench**: generator, sweep and component tester are done on the simulator; the firmware is written, check B22 remains | HW-30, HW-31 |
 | **M25** | **Hidden devices**: lenses, new transmitters and trackers in a rented room are written and run on an invented flat; checks B45 and B46 remain | an LED beside the camera, a coaxial loop |
+| **M26** | **Moves**: what the deck does when a hand moves it, and the guard, are written and run on the simulator; check B47 remains | the motion sensor, the motor and the strip |
 
 M16 needs no decision and can start now.
 
