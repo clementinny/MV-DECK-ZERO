@@ -177,7 +177,7 @@ M16 needs no decision and can start now.
 
 ## Hardware items still open
 
-The schematics settle these stage by stage: stages and state. HW-22, HW-23 and HW-25 have an answer in P04, waiting for the independent review.
+The schematics settle these stage by stage: stages and state. HW-22, HW-23 and HW-25 have an answer in P04, waiting for the measured boards.
 
 HW-01 to HW-10 are in [software-status.md](software-status.md#for-codex). Where a default is given, software goes ahead with it and only an objection is needed.
 

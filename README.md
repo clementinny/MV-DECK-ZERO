@@ -101,7 +101,7 @@ The first question of the project, four missing messages and the voltage dip bef
 
 Of 106 planned features, 95 are written, 4 run on the simulator only, 2 are planned and 5 are optional. **Written does not mean measured:** the [bench checklist](docs/firmware.md#bench-checklist) has 42 checks that wait for the boards.
 
-1. Independent review of the schematics and boards
+1. The first board, MVZ-PWR: made, soldered and measured step by step
 2. First boards, brought up step by step
 3. Bench checks, then the case around measured parts
 4. A real sensor fault, caught in the field
