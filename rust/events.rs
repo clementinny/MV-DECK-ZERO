@@ -131,6 +131,8 @@ pub struct Catcher {
     /// Events up to here are done with.
     from: i64,
     waiting: Option<Caught>,
+    /// The person marked it: it is saved whatever is watched.
+    marked: bool,
 }
 
 impl Default for Catcher {
@@ -138,6 +140,7 @@ impl Default for Catcher {
         Self {
             from: i64::MIN,
             waiting: None,
+            marked: false,
         }
     }
 }
@@ -148,7 +151,27 @@ impl Catcher {
         *self = Self {
             from: now,
             waiting: None,
+            marked: false,
         };
+    }
+
+    /// Save what is around this moment, because the person wants it. False
+    /// while another event waits: its file will contain this moment too, or
+    /// it is over in a few seconds.
+    pub fn mark(&mut self, now: i64, origin: Origin) -> bool {
+        if self.waiting.is_some() {
+            return false;
+        }
+        self.marked = true;
+        self.waiting = Some(Caught {
+            t_us: now,
+            lane: Lane::Controller,
+            origin,
+            what: "Marked by hand",
+            value: String::new(),
+            fixed_words: true,
+        });
+        true
     }
 
     pub fn waiting(&self) -> Option<&Caught> {
@@ -165,7 +188,7 @@ impl Catcher {
         seconds: u8,
         ended: bool,
     ) -> Option<Save> {
-        if watch == Watch::Off {
+        if watch == Watch::Off && !self.marked {
             self.arm(now);
             return None;
         }
@@ -179,6 +202,7 @@ impl Catcher {
             return None;
         }
         let caught = self.waiting.take()?;
+        self.marked = false;
         let (from, to) = (t - around, t + around);
         // After an early end, what comes later is a new event.
         self.from = if ended { to.min(now.max(t)) } else { to };
@@ -319,5 +343,20 @@ mod tests {
         c.arm(14 * S as i64);
         assert!(look(&mut c, &d, hw, 60 * S, Watch::Problems, false).is_none());
         assert!(c.waiting().is_none());
+    }
+
+    #[test]
+    fn a_moment_marked_by_hand_is_saved_even_with_nothing_watched() {
+        let mut c = Catcher::default();
+        let mut d = Devices::default();
+        log(&mut d, 10 * S, level::INFO, "before");
+        assert!(c.mark(12 * S as i64, Origin::Hardware));
+        assert!(!c.mark(13 * S as i64, Origin::Hardware), "one at a time");
+        let mut look = |now, ended| look(&mut c, &d, Origin::Hardware, now, Watch::Off, ended);
+        assert!(look(13 * S, false).is_none(), "what follows belongs to it");
+        let save = look(60 * S, false).unwrap();
+        assert_eq!(save.caught.file_stem(5), "hardware-5-marked-by-hand");
+        assert!(save.csv.contains("before"), "{}", save.csv);
+        assert!(look(90 * S, false).is_none(), "once");
     }
 }

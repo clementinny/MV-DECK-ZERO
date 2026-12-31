@@ -334,7 +334,7 @@ pub enum View {
     Modules,
     /// The controllers' programs. Opens from Modules.
     Update,
-    /// Guided bench checklist, B1 to B46.
+    /// Guided bench checklist, B1 to B47.
     Bench,
     /// Serial terminal with NMEA and Modbus decoders.
     Terminal,
@@ -374,6 +374,8 @@ pub enum View {
     Camera,
     /// Lenses, transmitters and trackers in a rented room.
     Hidden,
+    /// What the deck does when a hand moves it.
+    Moves,
     /// The probe board: signals of an unknown circuit.
     Logic,
     /// The probe board: the memory of an SPI flash chip.
@@ -397,7 +399,7 @@ pub enum View {
 impl View {
     /// The Replay application's own tabs.
     pub const REPLAY_TABS: [Self; 3] = [Self::Dashboard, Self::Replay, Self::Compare];
-    pub const EVERY: [Self; 45] = [
+    pub const EVERY: [Self; 46] = [
         Self::Home,
         Self::Dashboard,
         Self::Replay,
@@ -433,6 +435,7 @@ impl View {
         Self::Screen,
         Self::Camera,
         Self::Hidden,
+        Self::Moves,
         Self::Logic,
         Self::Flash,
         Self::Debug,
@@ -482,6 +485,7 @@ impl View {
             Self::Screen => tr("Screen"),
             Self::Camera => tr("Camera"),
             Self::Hidden => tr("Hidden devices"),
+            Self::Moves => tr("Moves"),
             Self::Logic => tr("Logic"),
             Self::Flash => tr("Flash"),
             Self::Debug => tr("Debug"),
@@ -533,6 +537,7 @@ impl View {
             Self::Screen => "screen",
             Self::Camera => "camera",
             Self::Hidden => "hidden",
+            Self::Moves => "moves",
             Self::Logic => "logic",
             Self::Flash => "flash",
             Self::Debug => "debug",
@@ -560,7 +565,7 @@ impl View {
 
 /// Launcher entries, top to bottom. Compare opens from Replay; Settings has
 /// the gear in the top bar.
-pub const TILES: [View; 38] = [
+pub const TILES: [View; 39] = [
     View::Dashboard,
     View::Bench,
     View::Live,
@@ -592,6 +597,7 @@ pub const TILES: [View; 38] = [
     View::Timeline,
     View::Camera,
     View::Hidden,
+    View::Moves,
     View::Files,
     View::Jobs,
     View::Diagnostics,
@@ -669,6 +675,7 @@ pub enum Action {
     Screen(ScreenCommand),
     Camera(CameraCommand),
     Hidden(HiddenCommand),
+    Moves(MovesCommand),
     Probe(ProbeCommand),
     Lights(LightsCommand),
     Bluetooth(BluetoothCommand),
@@ -822,6 +829,18 @@ pub enum CameraCommand {
     Move(i16, i16),
     Next,
     Example(bool),
+}
+
+/// Requests from the page of what the deck does when it is moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovesCommand {
+    Lift(bool),
+    Face(bool),
+    Fall(bool),
+    Shake(crate::moves::Shake),
+    /// React as if this had happened.
+    Try(mv_deck::handling::Gesture),
+    Guard(bool),
 }
 
 /// Requests from the search for hidden devices.
@@ -1067,6 +1086,7 @@ pub enum Effect {
     Screen(ScreenCommand),
     Camera(CameraCommand),
     Hidden(HiddenCommand),
+    Moves(MovesCommand),
     Probe(ProbeCommand),
     Lights(LightsCommand),
     Bluetooth(BluetoothCommand),
@@ -1571,6 +1591,7 @@ impl App {
             Action::Screen(c) => return Effect::Screen(c),
             Action::Camera(c) => return Effect::Camera(c),
             Action::Hidden(c) => return Effect::Hidden(c),
+            Action::Moves(c) => return Effect::Moves(c),
             Action::Probe(c) => return Effect::Probe(c),
             Action::Lights(c) => return Effect::Lights(c),
             Action::Bluetooth(c) => return Effect::Bluetooth(c),

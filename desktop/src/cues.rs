@@ -57,6 +57,7 @@ pub fn mark(v: View) -> Cue {
         View::Jobs => (ROUND, WHITE),
         View::Camera => (GLOW, WHITE),
         View::Hidden => (ROUND, ORANGE),
+        View::Moves => (FALL, YELLOW),
         View::Logic => (SWEEP, ORANGE),
         View::Flash => (RISE, ORANGE),
         View::Debug => (GLOW, ORANGE),
@@ -76,6 +77,7 @@ pub fn mark(v: View) -> Cue {
 pub enum Event {
     ChargerTrouble,
     ProbeTrouble,
+    Fell,
     Disconnected,
     PowerOn,
     PowerOff,
@@ -106,14 +108,18 @@ pub enum Event {
     Unplugged,
     Full,
     Connected,
+    Shaken,
+    PickedUp,
+    PutDown,
     /// A message on the screen: a file was saved, a clock was set.
     Message,
 }
 
 impl Event {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 37] = [
         Self::ChargerTrouble,
         Self::ProbeTrouble,
+        Self::Fell,
         Self::Disconnected,
         Self::PowerOn,
         Self::PowerOff,
@@ -144,6 +150,9 @@ impl Event {
         Self::Unplugged,
         Self::Full,
         Self::Connected,
+        Self::Shaken,
+        Self::PickedUp,
+        Self::PutDown,
         Self::Message,
     ];
 
@@ -151,6 +160,7 @@ impl Event {
         let (s, c) = match self {
             Self::ChargerTrouble => (TWICE, RED),
             Self::ProbeTrouble => (TWICE, ORANGE),
+            Self::Fell => (TWICE, WHITE),
             Self::Disconnected => (TWICE, YELLOW),
             Self::PowerOn => (RISE, YELLOW),
             Self::PowerOff => (FALL, YELLOW),
@@ -181,6 +191,9 @@ impl Event {
             Self::Unplugged => (FALL, GREEN),
             Self::Full => (SWEEP, GREEN),
             Self::Connected => (ROUND, CYAN),
+            Self::Shaken => (ROUND, NEON),
+            Self::PickedUp => (RISE, WHITE),
+            Self::PutDown => (FALL, WHITE),
             Self::Message => (GLOW, WHITE),
         };
         Cue::new(s, c)
@@ -190,6 +203,7 @@ impl Event {
         match self {
             Self::ChargerTrouble => tr("Charger trouble"),
             Self::ProbeTrouble => tr("Probe trouble"),
+            Self::Fell => tr("Fell"),
             Self::Disconnected => tr("Module gone"),
             Self::PowerOn => tr("Supply on"),
             Self::PowerOff => tr("Supply off"),
@@ -220,6 +234,9 @@ impl Event {
             Self::Unplugged => tr("Unplugged"),
             Self::Full => tr("Battery full"),
             Self::Connected => tr("Module there"),
+            Self::Shaken => tr("Shaken"),
+            Self::PickedUp => tr("Picked up"),
+            Self::PutDown => tr("Put down"),
             Self::Message => tr("Message"),
         }
     }
@@ -304,6 +321,8 @@ pub struct Moment {
     pub locked: bool,
     pub job: Option<String>,
     pub messages: u64,
+    /// Gestures so far: picked up, put down, shaken, fell.
+    pub hand: [u64; 4],
     // What lasts.
     pub contact: bool,
     pub on_air: bool,
@@ -337,6 +356,7 @@ impl Cues {
         let all = [
             (E::ChargerTrouble, on(was.trouble, is.trouble)),
             (E::ProbeTrouble, on(was.probe_trouble, is.probe_trouble)),
+            (E::Fell, is.hand[3] > was.hand[3]),
             (E::Disconnected, is.links < was.links),
             (E::PowerOn, on(was.supply, is.supply)),
             (E::PowerOff, on(is.supply, was.supply)),
@@ -376,6 +396,9 @@ impl Cues {
             ),
             (E::Full, on(was.full, is.full)),
             (E::Connected, is.links > was.links),
+            (E::Shaken, is.hand[2] > was.hand[2]),
+            (E::PickedUp, is.hand[0] > was.hand[0]),
+            (E::PutDown, is.hand[1] > was.hand[1]),
             (E::Message, is.messages > was.messages),
         ];
         all.iter().find(|x| x.1).map(|x| x.0)
@@ -458,7 +481,7 @@ mod tests {
     #[test]
     fn what_happens_is_played_once() {
         use Event as E;
-        let cases: [Case; 23] = [
+        let cases: [Case; 27] = [
             (|m| m.trouble = true, E::ChargerTrouble),
             (|m| m.supply = true, E::PowerOn),
             (|m| m.signal = true, E::SignalOn),
@@ -473,6 +496,10 @@ mod tests {
             (|m| m.networks = true, E::NetworksFound),
             (|m| m.captures = 1, E::Captured),
             (|m| m.hidden = 1, E::HiddenFound),
+            (|m| m.hand[0] = 1, E::PickedUp),
+            (|m| m.hand[1] = 1, E::PutDown),
+            (|m| m.hand[2] = 1, E::Shaken),
+            (|m| m.hand[3] = 1, E::Fell),
             (|m| m.chip = true, E::ChipFound),
             (|m| m.memories = 1, E::MemoryRead),
             (|m| m.halted = true, E::Halted),

@@ -3,6 +3,7 @@
 //! The accelerometer feels gravity but also every push; the gyroscope feels
 //! only turning but drifts. Together they give a direction that is both quick
 //! and steady: the gyroscope moves it, and the accelerometer pulls it back.
+use crate::handling::{Handling, Reading};
 use crate::protocol::{Quality, WireMotion};
 
 pub type V3 = [f64; 3];
@@ -62,6 +63,8 @@ pub struct Motion {
     /// clocks may drift apart over a day.
     used_us: u64,
     heard_us: u64,
+    /// What a hand does with it.
+    pub handling: Handling,
 }
 
 impl Motion {
@@ -81,6 +84,7 @@ impl Motion {
         if self.up.is_none() || dt > GAP_US {
             // It may have been turned meanwhile.
             self.window.clear();
+            self.handling.gap();
             self.up = unit(a);
             return;
         }
@@ -106,6 +110,15 @@ impl Motion {
             let moved = up[i] + step[i] * dt;
             moved + (felt[i] - moved) * k
         }));
+        if let Some(up) = self.up {
+            self.handling.feed(Reading {
+                now_us,
+                force: a,
+                up,
+                turning: dot(w, w).sqrt(),
+                still: self.still(),
+            });
+        }
     }
 
     /// Learn the gyroscope's zero error while the deck lies still.
